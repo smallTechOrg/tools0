@@ -70,3 +70,9 @@ Run started: 2026-11-17 01:24 IST.
   author did not think of.
 - **Parallel isolated worktrees started from the wrong commit** (see earlier entry); later
   phases ran sequentially in the main tree, which avoided merge work entirely.
+
+## 2026-12-10 — SMA-180 Drive document writes (create, copy/clone, move)
+
+- **Start 2026-12-10.** Capability add on branch `sai/sma-180-add-support-for-document-write-operations-clone`
+  (user-chosen name, not the harness `feature/<slug>-<ts>` pattern; PR base = main). Flow: spec-writer →
+  two code-generator slices ((a) Drive client + OAuth scope, (b) MCP DriveActions + gate) → qa-auditor.

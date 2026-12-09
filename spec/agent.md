@@ -100,6 +100,20 @@ that never reached the thread, or whose answer failed, is cancelled.
 An answer that only announces a draft has no document to cite, so the grounding check does not
 mark it unverified when a draft was made.
 
+### Drive writes are not agent tools (SMA-180 decision)
+
+The Drive create, copy and move capability (C13) is offered only as MCP tools for Zer0 (spec/mcp.md). The
+Slack agent loop gets **no** Drive write tool in this phase, and `ask_docs` over MCP cannot write either.
+
+- Zer0 owns Slack and is the caller that asks for writes; its code confirms with the person and its identity gate
+  (editor+) says who may. The Slack bot has no per-person role, so it could not apply that rule.
+- A model-initiated write would need its own confirm gate (as Linear and Trello drafts have); that is not worth
+  building for a surface Zer0 is taking over.
+- No AI is needed inside the write tools: they are deterministic Drive calls with validated ids. No model call,
+  no cost, nothing counted against the budget.
+
+The system prompt and the agent's tool list are unchanged.
+
 ### Final answer contract (`submit_answer`, strict schema)
 
 - `kind`: `answer` | `clarify` | `unknown`

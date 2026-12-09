@@ -49,7 +49,9 @@ tenant) and adds `X-Zer0-Identity`. On every `tools/call`:
    - `viewer`+: `ask_docs`, `search_docs`, `read_document`, `record_feedback`, `submit_correction`,
      `linear_list_teams`, `trello_list_boards`. Feedback and corrections are code-only calls Zer0 makes for the same
      person, so they need no more than reading.
-   - `editor`+: `linear_create_issue`, `trello_create_card` (they create something outside tools0).
+   - `editor`+: `linear_create_issue`, `trello_create_card`, `drive_create_file`, `drive_copy_file`,
+     `drive_move_file` (they create or change something outside tools0; `McpIdentityGate.REQUIRED`). Any tool not
+     listed as `editor`+ needs `viewer`+.
 4. A refusal is a tool result with `isError: true` and a plain reason ("You don't have access to tools0. Ask a Zer0
    admin."), never a JSON-RPC error. `initialize`, `ping` and `tools/list` are not filtered.
 
@@ -98,7 +100,7 @@ says only UP.
 a token endpoint that checks client_secret_basic, the redirect URI and the PKCE verifier on a loopback HTTP
 server). Covered: valid token; wrong `aud`; wrong `iss`; expired (and 60 s skew); bad signature; unknown `kid`
 (refetch once, rate limited); wrong `typ`; wrong `tenant` and a tenant different from the MCP token's; missing
-role; viewer vs editor; header missing (always refused); audience filtering unchanged; and for
+role; viewer vs editor (including each Drive write tool); header missing (always refused); audience filtering unchanged; and for
 the sign-in: authorize parameters, state mismatch/missing/reuse, nonce mismatch, PKCE (a code bound to another
 challenge fails), code exchange failure, cancel, wrong aud/iss/expired/forged ID token, non-admin roles, unknown
 tenant, no other credential (Basic password, loopback, Slack paths) opening the admin pages. `Zer0StartupTest`

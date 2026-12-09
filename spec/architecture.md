@@ -12,7 +12,7 @@
 | Data access | Spring `JdbcClient` with hand-written SQL | Full-text queries and tenant scoping are explicit; no ORM. |
 | LLM | Anthropic via `com.anthropic:anthropic-java`, model `claude-sonnet-5-5` (env-overridable); or any OpenAI-compatible endpoint set by the deployment (`TOOLS0_LLM_*`, production: router0) or on the Model page | User chose Anthropic and Sonnet 5.5 for cost; the operator moved production to the router0 gateway (same model). |
 | Slack | Bolt for Java: Socket Mode for the single-company pilot, HTTP events (own signature-verified controller) for the distributed app | User chose Socket Mode: no public URL while piloting; the distributed app needs HTTPS events. |
-| Google Drive | `google-api-services-drive` v3 with the admin's own Google sign-in (OAuth 2.0 authorization-code flow, offline access, `drive.readonly`) | User decision: no service account; Drive is connected from the dashboard. |
+| Google Drive | `google-api-services-drive` v3 with the admin's own Google sign-in (OAuth 2.0 authorization-code flow, offline access, scope `https://www.googleapis.com/auth/drive` since SMA-180, was `drive.readonly`) | User decision: no service account; Drive is connected from the dashboard. User decision (SMA-180): the full `drive` scope, because creating, copying and moving files the admin did not create needs it (`drive.file` would only reach files tools0 made). Both are Google "restricted" scopes, so the OAuth app's verification class does not change. Reconnect impact: grants stored before SMA-180 stay `drive.readonly`; reads keep working, Drive writes fail with a reconnect message until an admin connects Google again (C13). The scope a grant holds is not stored: a read-only grant is detected from Google's insufficient-scope 403 on the write call, so no migration is needed. |
 | Text extraction | Drive export for Google Docs/Sheets/Slides; Apache PDFBox for PDFs | Whole-document plain text is what the agent reads. |
 | Web UI | Server-rendered HTML (Thymeleaf) served by the same app | The dashboard is small; no separate front-end build. |
 | Tests | JUnit 5, Spring Boot Test, real local Postgres (`tools0_test`) | Production DB engine in tests; fakes only for Slack, Drive and Anthropic network edges. |
@@ -41,7 +41,11 @@ src/main/java/com/tools0/
   source/gmail/                 GmailClient (network edge), service-account token source, connection, connector
   source/figma/                 FigmaClient (network edge, REST with X-Figma-Token), connection (token, teams,
                                 projects), connector, rendering
-  action/                       PendingAction, drafts repository, ActionService (the only writes)
+  action/                       PendingAction, drafts repository, ActionService (the Slack bot's writes: confirmed
+                                Linear issues and Trello cards)
+  mcp/                          MCP tools (McpTokens, DocsTools; the endpoint is web/mcp/McpController). The other places that write outside
+                                tools0: ToolActions (Linear issues, Trello cards) and DriveActions (Drive create, copy,
+                                move; SMA-180). Nothing else writes to a tool.
   budget/                       BudgetService: hard monthly spend cap
   agent/                        AgentService (tool loop), tools, AnswerVerifier, LlmClient
   conversation/                 Conversation + Interaction log
@@ -205,7 +209,7 @@ than a thread-local or request-scoped holder, so code cannot run for a tenant no
 | Work | Where the tenant comes from |
 |---|---|
 | An admin request (`/admin/**`) | `AdminGuard` accepts only a `Zer0AdminSessions` session (Sign in with Google via Zer0; Zer0 role `admin` for tools0 in the tenant the `tenant` claim maps to). It holds an `AdminPrincipal(tenantId, displayName, email, zer0Subject)`, stored on the request; controllers receive it as a method parameter. There is no password, Slack or loopback sign-in (spec/zer0-identity.md). |
-| An MCP call (`/mcp`) | The per-tenant bearer token (`McpTokens`). Every `tools/call` also needs `X-Zer0-Identity`: the person's Zer0 `tenant` must map to that same tenant and their role must allow the tool (`McpIdentityGate`, spec/zer0-identity.md). |
+| An MCP call (`/mcp`) | The per-tenant bearer token (`McpTokens`). Every `tools/call` also needs `X-Zer0-Identity`: the person's Zer0 `tenant` must map to that same tenant and their role must allow the tool (`McpIdentityGate`, spec/zer0-identity.md). A Drive write acts on that tenant's own Drive grant only. |
 | A Slack event, reaction or button click | The payload's workspace (`team_id`), over Socket Mode or HTTP. `SlackGateway` looks it up in `SlackWorkspaces.byTeamId` and calls the handler with that tenant id; an event from a workspace nobody registered, or that removed tools0, is ignored (only the team id is logged). Handlers never read a tenant from anywhere else. |
 | A scheduled job (`SyncScheduler`, startup sync, weekly digest) | Loops over `TenantService.active()`. Each tenant, and within it each configured connector, is tried on its own, so one failure never stops the rest. A suspended tenant is skipped. |
 | `/` and `/health` | Pilot: the configured local tenant only (`LocalTenantResolver`), as before. Multi-tenant mode: a public landing page and `{"status":"UP"}`. They never show any tenant's name or counts beyond the pilot's own. |
@@ -274,6 +278,38 @@ installation, then greets the installer.
 a CSRF token per session on every non-read request. `/admin/login` is excluded from the guard
 (spec/zer0-identity.md). `MultiTenantConfig` sets the session cookie flags (always) and warns at startup when the
 public URL is not https in this mode.
+
+## Drive writes (SMA-180)
+
+Behaviour is C13; tool arguments are in spec/mcp.md; the `DriveClient` method signatures are pinned in
+spec/roadmap.md, Phase 8.
+
+- **Path.** `/mcp` `tools/call` -> `McpIdentityGate` (editor+) -> `DocsTools.call` -> `DriveActions` (validates
+  arguments, checks the Drive connection) -> `DriveClient` -> Google. Then `DriveActions` asks for a sync through
+  `job/SyncNow.request(tenantId, driveConnector)`, the same entry point as the Sources page's *Sync now* (Cloud Run
+  Job when hosted, in the request on HTTP transport, a background thread on the laptop). No new sync code; the
+  write never touches the `document` table directly.
+- **Drive calls** (`GoogleDriveClient`, all with `supportsAllDrives=true`, response fields
+  `id, name, mimeType, webViewLink, parents`):
+  - create without text: `files.create` with metadata `{name, mimeType, parents}`.
+  - create a Doc with text: `files.create` multipart upload, metadata mimeType
+    `application/vnd.google-apps.document`, media `text/plain` or `text/markdown` (UTF-8). Drive converts it.
+  - copy: `files.copy(fileId)` with `{name?, parents?}`.
+  - move: `files.get(fileId, fields=parents)`, then `files.update(fileId)` with `addParents=<new>` and
+    `removeParents=<all current parents>` and an empty body. When the new folder is already the only parent,
+    no update is sent.
+- **Errors.** `GoogleDriveClient.translate` keeps its rules (401 or `invalid_grant`: reconnect) and adds: a 403
+  whose reason is `insufficientPermissions` or `ACCESS_TOKEN_SCOPE_INSUFFICIENT` becomes
+  `SourceAccessException(WRITE_SCOPE_MESSAGE)`; a 403 `insufficientFilePermissions` becomes
+  `IOException(NO_PERMISSION_MESSAGE)`; a 404 becomes `IOException(NOT_FOUND_MESSAGE)`; any other HTTP error of a
+  write becomes `IOException("Google Drive did not accept the request: <Google's reason code>")` (reason code
+  only, sanitised like `HttpGoogleOAuth.errorCode`). `DriveActions` returns these messages unchanged as the tool
+  error. Texts are in C13 and are public constants on `GoogleDriveClient`.
+  > **Assumed:** copying a folder is refused by Drive with a 4xx whose reason code is passed on; tools0 does not
+  > look the file up first.
+- **Scope.** `GoogleOAuth.DRIVE_SCOPE` = `https://www.googleapis.com/auth/drive`; `HttpGoogleOAuth.SCOPES` =
+  `DRIVE_SCOPE + " openid email"`. `Grant.canReadDrive()` is true for `drive` or `drive.readonly`;
+  `Grant.canWriteDrive()` only for `drive`. The Sources callback still checks `canReadDrive()`.
 
 ## Hosting
 

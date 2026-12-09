@@ -85,3 +85,96 @@ root.
   with Google via Zer0, the only admin sign-in); a public landing page and a per-company Start checklist. Intentionally not built: per-tenant Anthropic keys
   (the operator's key is shared), billing and plans, org-wide Enterprise Grid installs, a super-admin console
   (limits are set in SQL).
+
+## Phase 8 — Drive document writes (SMA-180)
+
+- **Goal.** Zer0 can create a Google Doc, Sheet, Slides file or folder, copy (clone) a file and move a file to
+  another folder in the tenant's Drive over MCP, with the result's link, and the index follows. Capability C13.
+  Scope `drive` replaces `drive.readonly`; existing tenants reconnect Google once.
+- **Pinned interface** (slice b builds against this; slice a implements it exactly).
+
+  ```java
+  // source/drive/DriveItem.java (new)
+  /** A file or folder as Drive returned it after a write. parentIds may be empty, never null. */
+  public record DriveItem(String id, String name, String mimeType, String webViewLink, List<String> parentIds) {}
+
+  // source/drive/DriveClient.java (added; existing methods unchanged)
+  String PLAIN_TEXT = "text/plain";
+  String MARKDOWN = "text/markdown";
+
+  /** Text a new Google Doc starts with. mediaType is PLAIN_TEXT or MARKDOWN; Drive converts it into the Doc. */
+  record DocText(String mediaType, String text) {}
+
+  /**
+   * Creates a Google Doc, Sheet, Slides file or folder. mimeType is DriveText.GOOGLE_DOC, GOOGLE_SHEET,
+   * GOOGLE_SLIDES or FOLDER (anything else: IllegalArgumentException). parentId empty: the top of My Drive.
+   * docText only with GOOGLE_DOC (else IllegalArgumentException).
+   */
+  DriveItem createFile(long tenantId, String name, String mimeType, Optional<String> parentId,
+                       Optional<DocText> docText) throws IOException;
+
+  /** Copies one file. newName empty: Drive's default name. parentId empty: the original's folder. */
+  DriveItem copyFile(long tenantId, String fileId, Optional<String> newName, Optional<String> parentId)
+          throws IOException;
+
+  /** Moves a file or folder into newParentId, out of all its current folders. Returns the moved item. */
+  DriveItem moveFile(long tenantId, String fileId, String newParentId) throws IOException;
+  ```
+
+  Errors of the three methods (as for the existing ones): `SourceAccessException` with
+  `GoogleDriveClient.NOT_CONNECTED_MESSAGE`, `RECONNECT_MESSAGE` or the new `WRITE_SCOPE_MESSAGE` (read-only
+  grant); `IOException` with the new `NOT_FOUND_MESSAGE`, `NO_PERMISSION_MESSAGE`, or "Google Drive did not accept
+  the request: <reason>". Texts in C13. New constants elsewhere: `GoogleOAuth.DRIVE_SCOPE`,
+  `GoogleOAuth.Grant.canWriteDrive()`.
+
+  `FakeDriveClient` additions (test code, owned by slice a, used by slice b):
+  - `public boolean readOnlyGrant;` (false after `reset()`): the three write methods throw
+    `SourceAccessException(GoogleDriveClient.WRITE_SCOPE_MESSAGE)`. `revoked` applies to them too.
+  - `public final List<String> writes`: one entry per accepted write call, `create:<mimeType>:<name>`,
+    `copy:<fileId>`, `move:<fileId>:<newParentId>`; cleared by `reset()`. Empty means Drive was not written.
+  - `public final Map<String, DriveClient.DocText> docTexts`: the `docText` each created Doc got, by new id.
+  - `public String parentOf(String id)`: the parent of a file or folder, null when unknown.
+  - New ids are `new-1`, `new-2`, … per fake; links `https://drive.example/<id>`. A created folder is a fake folder;
+    a created Doc, Sheet or Slides file is a fake file (modified now, content the doc text or empty), so a sync
+    indexes it. No `parentId` means `root` (`MY_DRIVE`); a copy without one goes in the original's folder.
+  - An unknown file or target folder id (other than `root`): `IOException(GoogleDriveClient.NOT_FOUND_MESSAGE)`.
+    Copying a folder: `IOException("Google Drive did not accept the request: fileNotCopyable")`.
+- **Slices (disjoint paths).**
+  1. *a. Drive client and OAuth scope* — `source/drive/DriveClient.java`, `source/drive/DriveItem.java` (new),
+     `source/drive/GoogleDriveClient.java` (the calls and error mapping in architecture.md, "Drive writes"),
+     `source/drive/GoogleOAuth.java`, `source/drive/HttpGoogleOAuth.java`; tests
+     `source/drive/FakeDriveClient.java`, `source/drive/FakeGoogleOAuth.java` (grants `DRIVE_SCOPE`),
+     `source/drive/GoogleDriveClientHttpTest.java` (request shapes of create with and without text, copy, get and
+     update, `supportsAllDrives=true` on each, `addParents`/`removeParents`, the insufficient-scope 403, 403
+     `insufficientFilePermissions`, 404; the update may arrive as `PATCH` or as `POST` with
+     `X-HTTP-Method-Override: PATCH`), `source/drive/HttpGoogleOAuthTest.java` (authorization URL asks for
+     `drive`, `canReadDrive` for both scopes, `canWriteDrive` only for `drive`); `README.md` (tenants reconnect
+     Google once to enable Drive writes).
+  2. *b. MCP Drive tools* — `mcp/DriveActions.java` (new `@Component`, shaped like `ToolActions`: `NAMES`,
+     `definitions()`, `call(tenantId, name, args)`; uses `DriveConnection`, `DriveClient`, `DriveConnector` and
+     `job/SyncNow`), `mcp/DocsTools.java` (definitions and a dispatch branch), `zer0/McpIdentityGate.java` (the
+     three tools `Role.EDITOR`); tests `mcp/DriveActionsMcpTest.java` (new, `@Import(FakeGoogleConfig.class)`:
+     every C13 acceptance criterion that goes through `/mcp`), `mcp/ToolActionsMcpTest.java` (the hint test
+     covers the three tools and `destructiveHint: false`), `zer0/Zer0McpIdentityTest.java` (viewer refused,
+     editor and admin allowed, for each Drive tool). **Depends on** the pinned interface above only; it can run in
+     parallel with slice a, and compiles once both are in.
+- **Gate.** `./mvnw -q verify` against Postgres `tools0_test` (all tests, including the two slices' new ones).
+  Live, optional, with a real test tenant's Google grant: create a Doc from markdown, copy it, move the copy, and
+  check all three in Drive.
+- **How the user tests it.**
+  1. On the Sources page, click *Connect Google Drive* again; Google now asks to "see, edit, create and delete"
+     Drive files. The folder selection is still there.
+  2. `tools/list` (needs only the MCP token, from the Agents page):
+     `curl -s localhost:8080/mcp -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d
+     '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'` lists `drive_create_file`, `drive_copy_file` and
+     `drive_move_file` with `readOnlyHint: false`, `destructiveHint: false`.
+  3. `tools/call` with an editor's `X-Zer0-Identity` (from Zer0):
+     `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"drive_create_file","arguments":{"kind":"doc",
+     "name":"SMA-180 smoke","folder_id":"<a chosen folder id>","text":"# Hello\n\n- one\n- two","text_format":"markdown"}}}`
+     returns a `file_id` and a `web_view_link`; opening it shows a heading and a list. Then `drive_copy_file` with
+     that `file_id` and `"name":"SMA-180 copy"`, then `drive_move_file` with the copy's id and another folder id.
+     Each result's link opens the right file in the right folder. After the sync, `search_docs` for "SMA-180 smoke"
+     finds the Doc.
+  4. The same `tools/call` with a viewer identity is refused ("You need the editor role…"). Before step 1, on a
+     tenant connected earlier, it fails with the "connected read-only" reconnect message.
+  Nothing here is a stub; there is no UI change besides Google's consent screen.

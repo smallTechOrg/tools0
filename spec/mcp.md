@@ -17,8 +17,9 @@ every agent in the stack. Zer0 reaches tools0 over the **Model Context Protocol*
 - **Who is asking (Zer0 identity):** Zer0 adds `X-Zer0-Identity: <JWT>` (contract v1, section A) next to the bearer
   token. On `tools/call` tools0 verifies it (RS256 from Zer0's JWKS, `iss`, `aud` = `tools0`, `exp`/`iat` with 60 s
   skew, `typ` = `zer0-identity`), requires the claim `tenant` (mapped with `TOOLS0_ZER0_TENANT_MAP`, else the same
-  slug) to be the token's tenant, and requires `viewer`+ for every tool and `editor`+ for `linear_create_issue` and
-  `trello_create_card`. A refusal is an `isError: true` result with a plain reason. A call without the header is
+  slug) to be the token's tenant, and requires `viewer`+ for every tool and `editor`+ for the tools that change
+  something outside tools0: `linear_create_issue`, `trello_create_card`, `drive_create_file`, `drive_copy_file` and
+  `drive_move_file`. A refusal is an `isError: true` result with a plain reason. A call without the header is
   always refused. `initialize`, `ping` and `tools/list` are not filtered. Identity
   decides who may use tools0; the `audience` below still alone decides which documents. Details:
   [zer0-identity.md](zer0-identity.md).
@@ -45,6 +46,22 @@ unknown channel: nobody).
 | `read_document` | `document_id`, `audience`, `max_chars` (default 20000) | `document_id`, `title`, `source`, `url`, `text`, `truncated` |
 | `record_feedback` | `interaction_id`, `slack_user_id`, `rating` (up/down) | `ok` |
 | `submit_correction` | `interaction_id`, `author_slack_id`, `author_name`, `correction` | `correction_id`, `status: pending` |
+| `linear_list_teams` | none | `teams` [`id`, `key`, `name`] |
+| `linear_create_issue` | `team` (id, key or name), `title`, `description` (markdown), `priority` (urgent/high/medium/low) | `created`, `identifier`, `url`, `team`, `title` |
+| `trello_list_boards` | none | `boards` [`id`, `name`, `lists` [`id`, `name`]] (at most 30 boards) |
+| `trello_create_card` | `board` (id or name), `list` (id or name on that board), `title`, `description` | `created`, `url`, `board`, `list`, `title` |
+| `drive_create_file` | `kind` (doc/sheet/slides/folder), `name`, `folder_id`, `text` (doc only), `text_format` (plain/markdown, default plain) | `file_id`, `name`, `mime_type`, `web_view_link`, `parent_ids`, `index` |
+| `drive_copy_file` | `file_id`, `name` (new name), `folder_id` (target folder) | same as `drive_create_file`, for the copy |
+| `drive_move_file` | `file_id`, `folder_id` (new folder) | same as `drive_create_file`, for the moved file |
+
+Required arguments: `ask_docs` `question`; `search_docs` `query`; `read_document` `document_id`; `record_feedback`
+all three; `submit_correction` all but `author_name`; `linear_create_issue` `team`, `title`; `trello_create_card`
+`board`, `list`, `title`; `drive_create_file` `kind`, `name`; `drive_copy_file` `file_id`; `drive_move_file`
+`file_id`, `folder_id`.
+
+Annotations: the read tools (`ask_docs`, `search_docs`, `read_document`, `linear_list_teams`,
+`trello_list_boards`) have `readOnlyHint: true`. Every other tool has `readOnlyHint: false`,
+`destructiveHint: false`, `idempotentHint: false`.
 
 - `ask_docs` runs tools0's full agent (search, read, verified quotes, approved corrections) and is logged as
   an interaction in a tools0 conversation keyed by (`channel_id`, `thread_ts`), so earlier turns of the same
@@ -54,8 +71,25 @@ unknown channel: nobody).
 - Corrections go to the review queue on the Corrections page; only approved ones change future answers
   (unchanged rule).
 - Tool errors (bad arguments, unknown document) are `isError: true` results, not JSON-RPC errors.
+- The Linear, Trello and Drive tools act with the tenant's connected credentials. A tool whose source is not
+  connected answers `isError: true` with "<Tool> is not connected in tools0. An admin can connect it on tools0's
+  Sources page." The create, copy and move tools run as soon as they are called: Zer0 asks the person to confirm
+  first.
+- **Drive writes** (C13). Ids, not names: `file_id` and `folder_id` are Drive ids (letters, digits, `-`, `_`;
+  `folder_id` may be `root`, the top of My Drive). Limits: `name` 250 characters, `text` 200,000 characters.
+  `drive_create_file` without `folder_id` creates at the top of My Drive; `drive_copy_file` without `folder_id`
+  copies into the original's folder and without `name` lets Drive name it "Copy of …". `drive_copy_file`'s
+  description says it copies, clones or duplicates a file. `index` says what happened to the index:
+  `sync_started`, `sync_requested`, `sync_already_running`, `sync_failed` (the write still succeeded) or
+  `not_indexed` (no Drive folder is chosen). A read-only Drive grant answers "Google Drive is connected read-only.
+  An admin must reconnect Google on the Sources page to enable Drive writes."
 
-## Not in this phase
+## Not offered over MCP
 
-Drafting Linear issues and Trello cards stays in tools0's own Slack bot until Zer0 takes it over; tools0 keeps
-indexing Linear and Trello as knowledge. No streaming progress over MCP (Zer0 shows its own status).
+- Editing the content of an existing file, issue or card; renaming; deleting or trashing anything; changing
+  sharing or permissions. A Drive move only changes a file's folder.
+- Uploading arbitrary files to Drive (only new Google Docs, Sheets, Slides and folders, and copies).
+- Streaming progress (Zer0 shows its own status).
+
+tools0's own Slack bot keeps its confirm-gated Linear and Trello drafts (C7) and has no Drive write tools
+(spec/agent.md).
