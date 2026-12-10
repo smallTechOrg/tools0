@@ -25,9 +25,8 @@
 #   TOOLS0_ENCRYPTION_KEY")
 #   TOOLS0_MCP_TOKEN=tools0-mcp-token  (the bearer token Zer0 calls /mcp with; same value as Zer0's
 #   zer0-mcp-token-tools0. Per-tenant tokens in the database keep working besides it)
-#   TOOLS0_GOOGLE_DELEGATION_KEY=tools0-google-delegation-key  (the JSON key of tools0's own Workspace delegation
-#   service account: companies authorise its client ID on the Sources page instead of making keys; README "Google
-#   Workspace access"). Create: gcloud secrets create tools0-google-delegation-key --data-file key.json
+# Workspace delegation (README "Google Workspace access") needs no secret: tools0's service account is keyless. Set the plain
+# env vars TOOLS0_GOOGLE_DELEGATION_SERVICE_ACCOUNT (its email) and TOOLS0_GOOGLE_DELEGATION_CLIENT_ID (its numeric ID).
 # Deleting the secret (or disabling its versions) and deploying again removes the env var: --set-secrets replaces the set.
 # Everything else is a plain environment variable taken from THIS process's environment (GitHub Actions fills it from
 # the `production` environment's variables; see README "Deploying to Cloud Run"). Those values are written to a
@@ -103,8 +102,7 @@ SECRET_ENV=(TOOLS0_LLM_API_KEY=tools0-router0-api-key TOOLS0_SLACK_BOT_TOKEN=too
   TOOLS0_CRON_TOKEN=tools0-cron-token)
 # Attached only when the secret exists in Secret Manager (see resolve_optional_secrets).
 OPTIONAL_SECRET_ENV=(TOOLS0_ENCRYPTION_KEY_PREVIOUS=tools0-encryption-key-previous
-  TOOLS0_SLACK_SIGNING_SECRET=tools0-slack-signing-secret TOOLS0_MCP_TOKEN=tools0-mcp-token
-  TOOLS0_GOOGLE_DELEGATION_KEY=tools0-google-delegation-key)
+  TOOLS0_SLACK_SIGNING_SECRET=tools0-slack-signing-secret TOOLS0_MCP_TOKEN=tools0-mcp-token)
 ATTACHED_SECRET_ENV=("${SECRET_ENV[@]}")
 build_set_secrets() {
   SET_SECRETS="$(for p in "${ATTACHED_SECRET_ENV[@]}"; do printf '%s:latest,' "$p"; done)"; SET_SECRETS="${SET_SECRETS%,}"
@@ -115,7 +113,8 @@ OPTIONAL_ENV=(TOOLS0_TENANT_SLUG TOOLS0_TENANT_NAME TOOLS0_MONTHLY_BUDGET_USD
   TOOLS0_SLACK_HISTORY_DAYS TOOLS0_GRAIN_HISTORY_DAYS TOOLS0_GMAIL_HISTORY_DAYS TOOLS0_PROACTIVE_MAX_PER_HOUR
   TOOLS0_STALE_DAYS TOOLS0_AGENT_MAX_STEPS TOOLS0_NEW_TENANT_BUDGET_USD TOOLS0_TIMEZONE TOOLS0_DB_POOL_MAX
   TOOLS0_LLM_INPUT_PRICE TOOLS0_LLM_OUTPUT_PRICE
-  TOOLS0_ZER0_TENANT TOOLS0_ZER0_TENANT_MAP)
+  TOOLS0_ZER0_TENANT TOOLS0_ZER0_TENANT_MAP
+  TOOLS0_GOOGLE_DELEGATION_SERVICE_ACCOUNT TOOLS0_GOOGLE_DELEGATION_CLIENT_ID)
 # Not secret, fixed by this script (same values for the service and both jobs).
 FIXED_ENV=("TOOLS0_DATABASE_URL=jdbc:postgresql://$DB_HOST:5432/$DB_NAME?sslmode=require"
   "TOOLS0_DATABASE_USER=$DB_USER" "TOOLS0_AUTO_CREATE_DATABASE=true" "TOOLS0_PUBLIC_URL=$PUBLIC_URL"

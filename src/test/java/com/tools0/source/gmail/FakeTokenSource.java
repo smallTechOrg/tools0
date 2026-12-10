@@ -19,18 +19,24 @@ public class FakeTokenSource implements TokenSource {
     public final Set<String> unauthorisedScopes = new CopyOnWriteArraySet<>();
     /** Subjects that do not exist in Workspace. */
     public final Set<String> unknownSubjects = new CopyOnWriteArraySet<>();
+    /** tools0's own service account cannot be used (an operator setup problem). */
+    public volatile boolean operatorProblem;
     public volatile Instant expiresAt = Instant.now().plusSeconds(3600);
 
     public void reset() {
         requests.clear();
         unauthorisedScopes.clear();
         unknownSubjects.clear();
+        operatorProblem = false;
         expiresAt = Instant.now().plusSeconds(3600);
     }
 
     @Override
     public Token token(String keyJson, String subject, String scope) throws IOException {
         requests.add(subject + "|" + scope);
+        if (operatorProblem) {
+            throw new OperatorSetupException(OperatorSetupException.cannotSign("tools0@x.iam.gserviceaccount.com"));
+        }
         if (unknownSubjects.contains(subject)) {
             throw new SourceAccessException(HttpGmailClient.cannotImpersonate(subject));
         }

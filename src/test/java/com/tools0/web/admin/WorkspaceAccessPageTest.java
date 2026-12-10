@@ -41,7 +41,8 @@ class WorkspaceAccessPageTest extends IntegrationTest {
 
     @DynamicPropertySource
     static void platformKey(DynamicPropertyRegistry registry) {
-        registry.add("tools0.google.delegation-key", TestKeys::json);
+        registry.add("tools0.google.delegation-service-account", () -> TestKeys.EMAIL);
+        registry.add("tools0.google.delegation-client-id", () -> TestKeys.CLIENT_ID);
     }
 
     @Autowired MockMvc mvc;
@@ -69,7 +70,7 @@ class WorkspaceAccessPageTest extends IntegrationTest {
                         + "https://www.googleapis.com/auth/admin.directory.user.readonly\"",
                 "Domain-wide delegation", "action=\"/admin/sources/workspace/check\"", "name=\"adminEmail\"",
                 "Drive uses the connected account", "tools0's service account");
-        assertThat(html).doesNotContain(TestKeys.KEY_FRAGMENT).doesNotContain("PRIVATE KEY")
+        assertThat(html).doesNotContain("PRIVATE KEY")
                 .doesNotContain("id=\"workspace-unavailable\"");
     }
 
@@ -112,6 +113,17 @@ class WorkspaceAccessPageTest extends IntegrationTest {
         assertThat(gmail.domains(tenant.id())).isEmpty();
         assertThat(delegation.actAs(tenant.id(), ADMIN)).isEmpty();
         assertThat(html).contains("did not accept tools0").contains("Drive uses the connected account");
+    }
+
+    @Test
+    void whenToolsZerosOwnAccountCannotBeUsedTheMessageSaysItIsTheOperatorsToFix() throws Exception {
+        tokenSource.operatorProblem = true;
+
+        String html = follow(check(ADMIN));
+
+        assertThat(html).contains("tools0 server setting").contains("class=\"card msg error\"")
+                .doesNotContain("id=\"workspace-check\"");
+        assertThat(gmail.domains(tenant.id())).isEmpty();
     }
 
     @Test
@@ -159,7 +171,7 @@ class WorkspaceAccessPageTest extends IntegrationTest {
 
         assertThat(gmail.hasAccess(tenant.id())).isTrue();
         assertThat(gmail.usesOwnKey(tenant.id())).isFalse();
-        assertThat(gmail.keyJson(tenant.id())).isEqualTo(TestKeys.json());
+        assertThat(gmail.keyJson(tenant.id())).isEqualTo("tools0-keyless:" + TestKeys.EMAIL);
         String html = page();
         assertThat(html).contains("id=\"gmail-connected\"").contains("authorised under Google Workspace access")
                 .doesNotContain("id=\"gmail-delegation\"").doesNotContain(TestKeys.KEY_FRAGMENT);

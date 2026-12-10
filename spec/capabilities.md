@@ -539,8 +539,13 @@ arguments and results are in spec/mcp.md; the Drive calls in spec/architecture.m
 Google Workspace domain-wide delegation lets tools0 act as a person of the tenant's Workspace. Any tenant with Google
 Workspace can switch it on itself from the Sources page; nobody creates a key unless they want to.
 
-- **Which service account.** tools0's own, whose JSON key is deployment configuration (`TOOLS0_GOOGLE_DELEGATION_KEY`,
-  Secret Manager `tools0-google-delegation-key`). A tenant may instead paste a service account key of its own
+- **Which service account.** tools0's own, which is **keyless** (the organisation forbids downloadable keys): its email
+  and numeric client ID are plain deployment configuration (`TOOLS0_GOOGLE_DELEGATION_SERVICE_ACCOUNT`,
+  `TOOLS0_GOOGLE_DELEGATION_CLIENT_ID`). To act as a person, tools0 builds the JWT claims (`iss` = the service account,
+  `sub` = the person's email, `scope`, `aud` = Google's token endpoint, `iat`, `exp` under one hour), has Google sign
+  them with the IAM Credentials API `signJwt` (authenticated by tools0's own runtime credentials) and exchanges the
+  signed JWT for an access token. If signing is refused the message says it is a tools0 server setting the operator must
+  fix (Service Account Token Creator role, IAM Credentials API), not something the company can change. A tenant may instead paste a service account key of its own
   (*advanced*, the Gmail flow of C9); a tenant with its own key uses it, else tools0's. Gmail sync (C9) uses the same
   resolution, so existing tenants with their own key are unchanged.
 - **Onboarding (Sources page, section *Google Workspace access*).** It shows the service account's client ID and the
@@ -588,6 +593,9 @@ Workspace can switch it on itself from the Sources page; nobody creates a key un
       cannot be chosen or synced by tenant A.
 - [ ] A tenant's own pasted key wins over tools0's; with tools0's key, Gmail sync works for mailboxes on verified
       domains.
+- [ ] With tools0's keyless account, the claims sent to `signJwt` name the service account, the person and the scope,
+      expire within an hour, and the signed JWT is exchanged at the token endpoint (local fake servers); a refused
+      `signJwt` gives the operator-setup message and no per-scope rows; the runtime's token is sent as the bearer.
 - [ ] No key, token or Google error body appears on any page, message or log.
 
 > **Assumed:** only the administrator's domain and the directory's user domains are claimed, because Google offers no

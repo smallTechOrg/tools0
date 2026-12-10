@@ -116,6 +116,69 @@ class GoogleTokenSourceTest {
                 .hasMessageContaining("Domain-wide delegation").hasMessageContaining("ana@example.com");
     }
 
+    // ---- tools0's own keyless service account ---------------------------------------------------
+
+    static final String SA = "tools0-workspace@project.iam.gserviceaccount.com";
+
+    private GoogleTokenSource keyless(JwtSigner signer) {
+        return new GoogleTokenSource("http://127.0.0.1:" + server.getAddress().getPort() + "/token", signer,
+                java.time.Clock.fixed(Instant.parse("2026-12-10T10:00:00Z"), java.time.ZoneOffset.UTC));
+    }
+
+    @Test
+    void keylessClaimsAreSignedByGoogleAndExchangedForAToken() throws Exception {
+        List<String> signed = new ArrayList<>();
+        JwtSigner signer = (account, claims) -> {
+            signed.add(account + "|" + claims);
+            return "signed.jwt.value";
+        };
+
+        TokenSource.Token token = keyless(signer).token(GmailKey.KEYLESS_PREFIX + SA, "ana@example.com",
+                HttpGmailClient.DRIVE_SCOPE);
+
+        assertThat(token.value()).isEqualTo("ya29.fake-token");
+        assertThat(token.expiresAt()).isEqualTo(Instant.parse("2026-12-10T10:00:00Z").plusSeconds(3599));
+        String[] sent = signed.get(0).split("\\|", 2);
+        assertThat(sent[0]).isEqualTo(SA);
+        JsonObject claims = new Gson().fromJson(sent[1], JsonObject.class);
+        assertThat(claims.get("iss").getAsString()).isEqualTo(SA);
+        assertThat(claims.get("sub").getAsString()).isEqualTo("ana@example.com");
+        assertThat(claims.get("scope").getAsString()).isEqualTo(HttpGmailClient.DRIVE_SCOPE);
+        assertThat(claims.get("aud").getAsString()).isEqualTo("https://oauth2.googleapis.com/token");
+        long iat = claims.get("iat").getAsLong();
+        assertThat(iat).isEqualTo(Instant.parse("2026-12-10T10:00:00Z").getEpochSecond());
+        assertThat(claims.get("exp").getAsLong() - iat).isPositive().isLessThanOrEqualTo(3600);
+        String form = forms.get(0);
+        assertThat(form).contains("assertion=signed.jwt.value")
+                .contains("grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer");
+    }
+
+    @Test
+    void keylessRefusalsUseTheSamePlainMessagesAsKeyedOnes() {
+        status = 400;
+        reply = "{\"error\":\"unauthorized_client\",\"error_description\":\"client not authorized\"}";
+        JwtSigner signer = (account, claims) -> "signed.jwt.value";
+
+        assertThatThrownBy(() -> keyless(signer).token(GmailKey.KEYLESS_PREFIX + SA, "ana@example.com",
+                HttpGmailClient.DRIVE_SCOPE)).isExactlyInstanceOf(SourceAccessException.class)
+                .hasMessage(GoogleTokenSource.driveDelegation("ana@example.com"));
+        assertThatThrownBy(() -> keyless(signer).token(GmailKey.KEYLESS_PREFIX + SA, "ana@example.com",
+                HttpGmailClient.GMAIL_SCOPE)).hasMessage(HttpGmailClient.delegation("ana@example.com"));
+    }
+
+    @Test
+    void keylessWithoutASignerOrWithASigningRefusalIsAnOperatorSetupProblem() {
+        assertThatThrownBy(() -> keyless(null).token(GmailKey.KEYLESS_PREFIX + SA, "ana@example.com",
+                HttpGmailClient.DRIVE_SCOPE)).isInstanceOf(OperatorSetupException.class);
+        JwtSigner refusing = (account, claims) -> {
+            throw new OperatorSetupException(OperatorSetupException.cannotSign(account));
+        };
+        assertThatThrownBy(() -> keyless(refusing).token(GmailKey.KEYLESS_PREFIX + SA, "ana@example.com",
+                HttpGmailClient.DRIVE_SCOPE)).isInstanceOf(OperatorSetupException.class)
+                .hasMessageContaining("tools0 server setting");
+        assertThat(forms).isEmpty(); // Google's token endpoint was never asked
+    }
+
     @Test
     void anUnknownOrSuspendedPersonIsNamedAndABadKeyStopsTheWholeRun() {
         status = 400;

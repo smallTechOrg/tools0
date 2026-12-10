@@ -93,8 +93,9 @@ public class WorkspaceAccess {
             try {
                 tokens.token(key, admin, scope);
                 results.add(new ScopeResult(scope, true, "OK"));
-            } catch (GmailClient.KeyRejectedException e) {
-                throw e;
+            } catch (GmailClient.KeyRejectedException | OperatorSetupException e) {
+                throw e; // concerns every scope, and is not the company's to fix: no per-scope rows
+
             } catch (SourceAccessException e) {
                 String text = e.getMessage() != null && e.getMessage().contains("authorised") ? NOT_AUTHORISED
                         : e.getMessage();

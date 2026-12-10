@@ -88,7 +88,7 @@ public class GmailConnection {
     /** The decrypted key file. Throws when nothing is stored or it cannot be read. Never log or show it. */
     public String keyJson(long tenantId) throws SourceAccessException {
         if (credential(tenantId).isEmpty() && platformKey().isPresent()) {
-            return props.google().delegationKey().strip();
+            return GmailKey.KEYLESS_PREFIX + platformKey().orElseThrow().email();
         }
         SourceCredential credential = credential(tenantId).orElseThrow(() -> new SourceAccessException(
                 "Gmail is not connected. Paste a service account key on the Sources page."));
@@ -159,10 +159,21 @@ public class GmailConnection {
 
     // ---- tools0's own service account and the tenant's verified Workspace domains (SMA-185) ----
 
-    /** Who tools0's own service account is (from deployment config); empty when none is configured or readable. */
+    /**
+     * Who tools0's own (keyless) service account is, from deployment config: its email and numeric client ID. Empty
+     * when either is not set or looks wrong.
+     */
     public Optional<GmailKey> platformKey() {
-        String json = props == null || props.google() == null ? null : props.google().delegationKey();
-        return GmailKey.parse(json == null ? null : json.strip());
+        Tools0Properties.Google google = props == null ? null : props.google();
+        if (google == null || google.delegationServiceAccount() == null || google.delegationClientId() == null) {
+            return Optional.empty();
+        }
+        String email = google.delegationServiceAccount().strip();
+        String clientId = google.delegationClientId().strip();
+        if (!Mailbox.valid(email) || !email.endsWith(".iam.gserviceaccount.com") || !clientId.matches("[0-9]{5,40}")) {
+            return Optional.empty();
+        }
+        return Optional.of(new GmailKey(email, clientId));
     }
 
     /** True when the tenant pasted a key of its own (the "advanced" option); it wins over tools0's. */
