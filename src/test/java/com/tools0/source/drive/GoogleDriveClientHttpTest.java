@@ -9,6 +9,11 @@ import com.tools0.knowledge.DocumentStore;
 import com.tools0.source.Folder;
 import com.tools0.source.SourceAccessException;
 import com.tools0.source.SourceCredentialRepository;
+import com.tools0.source.gmail.FakeTokenSource;
+import com.tools0.source.gmail.GmailConnection;
+import com.tools0.source.gmail.GmailKey;
+import com.tools0.source.gmail.HttpGmailClient;
+import com.tools0.source.gmail.TestKeys;
 import com.tools0.source.SourceRepository;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -113,7 +118,7 @@ class GoogleDriveClientHttpTest extends IntegrationTest {
 
         TokenCipher cipher = new TokenCipher(DriveTestSetup.ENCRYPTION_KEY);
         connection = new DriveConnection(DriveTestSetup.props(), cipher, sources, credentials, store);
-        client = new GoogleDriveClient(DriveTestSetup.props(), connection, cipher, base + "/",
+        client = new GoogleDriveClient(DriveTestSetup.props(), connection, cipher, null, base + "/",
                 URI.create(base + "/token"));
         connection.connect(tenant.id(), "asha@example.com", "refresh-token-1");
     }
@@ -350,6 +355,60 @@ class GoogleDriveClientHttpTest extends IntegrationTest {
         // Neither given: Drive names it and keeps it in the original's folder.
         client.copyFile(tenant.id(), "doc1", Optional.empty(), Optional.empty());
         assertThat(json(calls.get(1).body()).keySet()).isEmpty();
+    }
+
+    /** A client whose writes may act as a person: tools0's key stored, example.com verified, a fake token endpoint. */
+    private GoogleDriveClient delegatingClient(FakeTokenSource tokens) {
+        TokenCipher cipher = new TokenCipher(DriveTestSetup.ENCRYPTION_KEY);
+        GmailConnection gmail = new GmailConnection(cipher, sources, credentials, store);
+        gmail.connect(tenant.id(), GmailKey.parse(TestKeys.json()).orElseThrow(), TestKeys.json());
+        gmail.setDomains(tenant.id(), List.of("example.com"));
+        return new GoogleDriveClient(DriveTestSetup.props(), connection, cipher, new DriveDelegation(gmail, tokens),
+                "http://127.0.0.1:" + google.getAddress().getPort() + "/", URI.create(
+                        "http://127.0.0.1:" + google.getAddress().getPort() + "/token"));
+    }
+
+    @Test
+    void aDelegatedWriteSendsTheDelegatedTokenAndNeverTouchesTheStoredRefreshToken() throws IOException {
+        FakeTokenSource tokens = new FakeTokenSource();
+        GoogleDriveClient asUser = delegatingClient(tokens);
+        answers.put("POST /drive/v3/files/doc1/copy", item("copy1", "Policy v2", DriveText.GOOGLE_DOC, "ops"));
+        authorizations.clear();
+
+        asUser.copyFile(tenant.id(), "doc1", Optional.empty(), Optional.empty(), Optional.of("ina@example.com"));
+        asUser.copyFile(tenant.id(), "doc1", Optional.empty(), Optional.empty(), Optional.of("ina@example.com"));
+
+        assertThat(tokens.requests).containsExactly("ina@example.com|" + HttpGmailClient.DRIVE_SCOPE); // cached
+        assertThat(refreshTokens).isEmpty();
+        assertThat(calls).hasSize(2);
+    }
+
+    @Test
+    void whenGoogleRefusesTheDelegatedTokenTheAdminIsToldWhichScopeToAdd() {
+        FakeTokenSource tokens = new FakeTokenSource();
+        tokens.unauthorisedScopes.add(HttpGmailClient.DRIVE_SCOPE);
+        GoogleDriveClient asUser = delegatingClient(tokens);
+
+        assertThatThrownBy(() -> asUser.createFile(tenant.id(), "X", DriveText.FOLDER, Optional.empty(),
+                Optional.empty(), Optional.of("ina@example.com")))
+                .isInstanceOf(SourceAccessException.class)
+                .hasMessageContaining("https://www.googleapis.com/auth/drive");
+        assertThat(calls).isEmpty();
+    }
+
+    @Test
+    void aDelegatedWriteSaysYouNotTheConnectedAccountWhenDriveRefuses() {
+        FakeTokenSource tokens = new FakeTokenSource();
+        GoogleDriveClient asUser = delegatingClient(tokens);
+        statuses.put("POST /drive/v3/files/doc1/copy", 404);
+
+        assertThatThrownBy(() -> asUser.copyFile(tenant.id(), "doc1", Optional.empty(), Optional.empty(),
+                Optional.of("ina@example.com")))
+                .hasMessage(GoogleDriveClient.NOT_FOUND_AS_USER_MESSAGE);
+        statuses.put("POST /drive/v3/files/doc1/copy", 401);
+        assertThatThrownBy(() -> asUser.copyFile(tenant.id(), "doc1", Optional.empty(), Optional.empty(),
+                Optional.of("ina@example.com")))
+                .hasMessage(GoogleDriveClient.DELEGATION_DENIED_MESSAGE);
     }
 
     @Test

@@ -155,6 +155,11 @@ public class DocsTools {
     // ---- tools/call ----
 
     public Outcome call(long tenantId, String name, JsonObject args) {
+        return call(tenantId, name, args, null);
+    }
+
+    /** {@code who} is the verified Zer0 caller (null when unknown); the tools that act as a person use it. */
+    public Outcome call(long tenantId, String name, JsonObject args, com.tools0.zer0.Zer0Tokens.Identity who) {
         try {
             return switch (name == null ? "" : name) {
                 case "ask_docs" -> ask(tenantId, args);
@@ -163,7 +168,7 @@ public class DocsTools {
                 case "record_feedback" -> feedback(tenantId, args);
                 case "submit_correction" -> correction(tenantId, args);
                 default -> ToolActions.NAMES.contains(name) ? actions.call(tenantId, name, args)
-                        : DriveActions.NAMES.contains(name) ? driveActions.call(tenantId, name, args)
+                        : DriveActions.NAMES.contains(name) ? driveActions.call(tenantId, name, args, who)
                         : Outcome.fail("Unknown tool: " + name);
             };
         } catch (BadArgument e) {

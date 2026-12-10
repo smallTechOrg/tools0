@@ -38,7 +38,8 @@ src/main/java/com/tools0/
   source/drive/                 DriveClient, DriveConnector, text extraction
   source/linear/, source/trello/  LinearClient/TrelloClient (network edge), connection, connector, rendering
   source/slack/                 Slack history connector (channel selection, rendering, sync)
-  source/gmail/                 GmailClient (network edge), service-account token source, connection, connector
+  source/gmail/                 GmailClient (network edge), service-account token source, connection, connector,
+                                WorkspaceAccess (delegation check, SMA-185)
   source/figma/                 FigmaClient (network edge, REST with X-Figma-Token), connection (token, teams,
                                 projects), connector, rendering
   action/                       PendingAction, drafts repository, ActionService (the Slack bot's writes: confirmed
@@ -162,6 +163,10 @@ Phase 5 adds (migration `V6__gmail_and_private_answers.sql`):
   the service account key JSON in `source_credential.encrypted_secret`; `config` is
   `{"mailboxes":[{"email","viewers":[...]}], "adminEmail": "..."}`. Each thread's principals are the mailbox
   email plus its viewers.
+
+Phase 9 (SMA-185) adds no table. `source.config` of the `GMAIL` source also holds `{"domains": ["example.com", ...]}`:
+the Workspace domains proved by *Check access*. The Gmail source row may exist without a credential when a tenant uses
+tools0's own service account.
 
 Later phases add channel settings.
 
@@ -314,6 +319,39 @@ spec/roadmap.md, Phase 8.
 - **Scope.** `GoogleOAuth.DRIVE_SCOPE` = `https://www.googleapis.com/auth/drive`; `HttpGoogleOAuth.SCOPES` =
   `DRIVE_SCOPE + " openid email"`. `Grant.canReadDrive()` is true for `drive` or `drive.readonly`;
   `Grant.canWriteDrive()` only for `drive`. The Sources callback still checks `canReadDrive()`.
+
+## Workspace delegation (SMA-185)
+
+Behaviour is C14. One place decides which service account key acts and whom it may act as:
+
+- **Key resolution.** `GmailConnection.keyJson(tenantId)`: the tenant's own pasted key (`source_credential` of the
+  `GMAIL` source) if stored, else tools0's own keyless service account from `tools0.google.delegation-service-account`
+  and `tools0.google.delegation-client-id` (`TOOLS0_GOOGLE_DELEGATION_SERVICE_ACCOUNT`, `TOOLS0_GOOGLE_DELEGATION_CLIENT_ID`;
+  plain env vars). For it `keyJson` returns `GmailKey.KEYLESS_PREFIX + email`, which is not a key: `GoogleTokenSource`
+  sees the prefix and signs through Google instead (`JwtSigner`, real one `IamJwtSigner`: `POST
+  iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/{SA}:signJwt` with the runtime's Application Default
+  Credentials, scope cloud-platform; then the signed JWT goes to `https://oauth2.googleapis.com/token`, grant type
+  jwt-bearer). A refused `signJwt` is `OperatorSetupException`. Infrastructure: the service account has no project
+  roles; the runtime account has `roles/iam.serviceAccountTokenCreator` on it; IAM Credentials, Admin SDK, Drive and
+  Gmail APIs are enabled. `usesOwnKey`,
+  `effectiveAccount`, `hasAccess` (own key, or tools0's key plus at least one verified domain) and `accessSourceId`
+  (the Gmail source id when `hasAccess`) are the checks Gmail sync, status and the Sources page use.
+- **Domains.** `GmailConnection.domains/setDomains/onVerifiedDomain/mayActAs`: verified domains live in
+  `source.config.domains` of the tenant's own `GMAIL` source row, so one tenant's list can never apply to another.
+  `mayActAs`: own key, or an email on a verified domain. Consumer domains are never stored.
+- **Check.** `source/gmail/WorkspaceAccess.check` (POST `/admin/sources/workspace/check`, `WorkspaceController`,
+  panel `WorkspacePanel`): the three scopes are tried with `TokenSource.token(key, adminEmail, scope)`; the directory
+  (`GmailClient.directory`) adds the other domains of the same Workspace when its scope works.
+- **Drive.** `source/drive/DriveDelegation.actAs(tenantId, email)` (active key, email on a verified domain) and
+  `token(tenantId, subject)` (a `drive`-scope token from `TokenSource`, cached until 2 minutes before expiry).
+  `DriveClient` write methods take `Optional<String> actAs`; `GoogleDriveClient.writer` builds a Drive client whose
+  requests carry that token, else the OAuth client. The caller's `Zer0Tokens.Identity` flows
+  `McpController` -> `DocsTools.call(..., identity)` -> `DriveActions.call(..., identity)`.
+- **Errors.** `GoogleTokenSource.refused(subject, scope, e)` names the Drive scope when Google answers
+  `unauthorized_client` for it (`GoogleTokenSource.driveDelegation`); `translateWrite(e, delegated)` words 401, 403 and
+  404 for a delegated call.
+- **Config.** `tools0.google.delegation-service-account` and `tools0.google.delegation-client-id`: optional plain
+  environment variables in `deploy/deploy.sh`. No secret.
 
 ## Hosting
 

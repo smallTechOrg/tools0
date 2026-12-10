@@ -115,7 +115,7 @@ public class GmailConnector implements SourceConnector, StatusContributor {
         if (source.isEmpty()) {
             return false;
         }
-        if (connection.credential(tenantId).isPresent() && !connection.mailboxes(tenantId).isEmpty()) {
+        if (connection.hasAccess(tenantId) && !connection.mailboxes(tenantId).isEmpty()) {
             return true;
         }
         return documents.count(tenantId, source.get().id()) > 0;
@@ -157,6 +157,13 @@ public class GmailConnector implements SourceConnector, StatusContributor {
         int index = 0;
         for (Mailbox mailbox : chosen) {
             index++;
+            if (!connection.mayActAs(tenantId, mailbox.email())) {
+                // tools0's own service account never reads a mailbox outside the tenant's verified domains.
+                newNotes.put(mailbox.email(), mailbox.email() + " is not on a domain verified under Google "
+                        + "Workspace access, so tools0 will not read it.");
+                tally.failed++;
+                continue;
+            }
             try {
                 syncMailbox(tenantId, sourceId, key, mailbox, stored, versions, tally);
             } catch (KeyRejectedException e) {
@@ -245,11 +252,12 @@ public class GmailConnector implements SourceConnector, StatusContributor {
     /** Reads only the database; never calls Google. */
     @Override
     public ComponentStatus status(long tenantId) {
-        Optional<com.tools0.source.SourceCredential> credential = connection.credential(tenantId);
-        if (credential.isEmpty()) {
-            return ComponentStatus.off(NAME, "not connected — add a service account key on the Sources page");
+        Optional<Long> access = connection.accessSourceId(tenantId);
+        if (access.isEmpty()) {
+            return ComponentStatus.off(NAME, "not connected — set up Google Workspace access or add a service account "
+                    + "key on the Sources page");
         }
-        long sourceId = credential.get().sourceId();
+        long sourceId = access.get();
         int mailboxes = connection.mailboxes(tenantId).size();
         if (mailboxes == 0) {
             return ComponentStatus.off(NAME, "nothing chosen yet — add mailboxes on the Sources page");

@@ -39,7 +39,7 @@ public class GmailPanel {
     /** The section. {@code state} is setup, disconnected or connected. */
     public record Panel(String state, String serviceAccount, String clientId, boolean confirmDisconnect,
                         boolean syncRunning, long documents, List<Row> rows, String adminEmail, int days,
-                        List<SourcesController.RunRow> runs) {}
+                        List<SourcesController.RunRow> runs, boolean platform) {}
 
     private static final Duration KEEP = Duration.ofMinutes(10);
     private static final int RECENT_RUNS = 5;
@@ -77,24 +77,25 @@ public class GmailPanel {
 
     private Panel panel(long tenantId, boolean confirm) {
         int historyDays = connector.historyDays();
-        if (!connection.canStoreSecrets()) {
-            return new Panel("setup", null, null, false, false, 0, List.of(), null, historyDays, List.of());
+        if (!connection.canStoreSecrets() && !connection.hasAccess(tenantId)) {
+            return new Panel("setup", null, null, false, false, 0, List.of(), null, historyDays, List.of(), false);
         }
         Optional<SourceCredential> credential = connection.credential(tenantId);
-        if (credential.isEmpty()) {
-            return new Panel("disconnected", null, null, false, false, 0, List.of(), null, historyDays, List.of());
+        Optional<Long> access = connection.accessSourceId(tenantId);
+        if (access.isEmpty()) {
+            return new Panel("disconnected", null, null, false, false, 0, List.of(), null, historyDays, List.of(), false);
         }
-        long sourceId = credential.get().sourceId();
+        long sourceId = access.get();
         boolean running = syncService.isRunning(tenantId, sourceId);
         List<SourcesController.RunRow> rows = new ArrayList<>();
         for (SyncRun run : runs.recent(tenantId, sourceId, RECENT_RUNS)) {
             rows.add(SourcesController.runRow(run, running && rows.isEmpty()));
         }
-        Optional<GmailKey> account = connection.account(tenantId);
-        return new Panel("connected", account.map(GmailKey::email).orElse(credential.get().accountName()),
+        Optional<GmailKey> account = connection.effectiveAccount(tenantId);
+        return new Panel("connected", account.map(GmailKey::email).orElse(credential.map(SourceCredential::accountName).orElse(null)),
                 account.map(GmailKey::clientId).orElse(null), confirm, running,
                 documents.count(tenantId, sourceId), mailboxRows(tenantId), connection.adminEmail(tenantId).orElse(null),
-                historyDays, rows);
+                historyDays, rows, credential.isEmpty());
     }
 
     private List<Row> mailboxRows(long tenantId) {

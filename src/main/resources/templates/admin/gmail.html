@@ -22,6 +22,9 @@
       list for a shared inbox such as support@). It is never used in a channel or for anyone else. tools0 only reads
       mail: it cannot send, change or delete anything. Only the last <span th:text="${p.days}">90</span> days are
       indexed, without spam, trash, drafts, Promotions, Social and Forums.</p>
+    <p>Easiest: authorise tools0's own service account under <a href="#workspace">Google Workspace access</a>
+      above, then come back here to choose mailboxes. The steps below are for using a service account of your
+      own instead.</p>
     <p>You need to be a Google Workspace administrator for these steps.</p>
     <ol>
       <li>In <a href="https://console.cloud.google.com/" target="_blank" rel="noopener noreferrer">Google Cloud Console</a>
@@ -48,8 +51,10 @@
     <div class="card" id="gmail-connected">
       <div class="row">
         <div class="detail">Service account <b th:text="${p.serviceAccount}">sa@project.iam.gserviceaccount.com</b> ·
-          <span th:text="${p.documents}">0</span> mail threads indexed. The key is stored encrypted and is not shown.</div>
-        <div class="actions" th:if="${!p.confirmDisconnect}">
+          <span th:text="${p.documents}">0</span> mail threads indexed.
+          <span th:if="${!p.platform}">The key is stored encrypted and is not shown.</span>
+          <span th:if="${p.platform}">tools0's own service account, authorised under Google Workspace access.</span></div>
+        <div class="actions" th:if="${!p.confirmDisconnect and !p.platform}">
           <a class="button danger" href="/admin/sources?confirm=gmail#gmail">Disconnect</a>
         </div>
       </div>
@@ -66,7 +71,7 @@
       </div>
     </div>
 
-    <div class="card pad" id="gmail-delegation">
+    <div class="card pad" id="gmail-delegation" th:if="${!p.platform}">
       <p><b>Let Google Workspace trust this account</b> (one time, as an administrator):</p>
       <ol>
         <li>Open the <a href="https://admin.google.com/ac/owl/domainwidedelegation" target="_blank" rel="noopener noreferrer">Admin console → Security → Access and data control → API controls → Domain-wide delegation</a>

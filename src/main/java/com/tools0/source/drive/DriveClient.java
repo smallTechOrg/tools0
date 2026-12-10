@@ -56,15 +56,36 @@ public interface DriveClient {
     /**
      * Creates a Google Doc, Sheet, Slides file or folder. mimeType is DriveText.GOOGLE_DOC, GOOGLE_SHEET,
      * GOOGLE_SLIDES or FOLDER (anything else: IllegalArgumentException). parentId empty: the top of My Drive.
-     * docText only with GOOGLE_DOC (else IllegalArgumentException).
+     * docText only with GOOGLE_DOC (else IllegalArgumentException). actAs: the person to act as through domain-wide
+     * delegation (they own the file); empty: the connected account.
      */
     DriveItem createFile(long tenantId, String name, String mimeType, Optional<String> parentId,
-                         Optional<DocText> docText) throws IOException;
+                         Optional<DocText> docText, Optional<String> actAs) throws IOException;
 
-    /** Copies one file. newName empty: Drive's default name. parentId empty: the original's folder. */
-    DriveItem copyFile(long tenantId, String fileId, Optional<String> newName, Optional<String> parentId)
-            throws IOException;
+    /**
+     * Copies one file. newName empty: Drive's default name. parentId empty: the original's folder. actAs as for
+     * {@link #createFile}.
+     */
+    DriveItem copyFile(long tenantId, String fileId, Optional<String> newName, Optional<String> parentId,
+                       Optional<String> actAs) throws IOException;
 
     /** Moves a file or folder into newParentId, out of all its current folders. Returns the moved item. */
-    DriveItem moveFile(long tenantId, String fileId, String newParentId) throws IOException;
+    DriveItem moveFile(long tenantId, String fileId, String newParentId, Optional<String> actAs) throws IOException;
+
+    /** {@link #createFile} as the connected account. */
+    default DriveItem createFile(long tenantId, String name, String mimeType, Optional<String> parentId,
+                                 Optional<DocText> docText) throws IOException {
+        return createFile(tenantId, name, mimeType, parentId, docText, Optional.empty());
+    }
+
+    /** {@link #copyFile} as the connected account. */
+    default DriveItem copyFile(long tenantId, String fileId, Optional<String> newName, Optional<String> parentId)
+            throws IOException {
+        return copyFile(tenantId, fileId, newName, parentId, Optional.empty());
+    }
+
+    /** {@link #moveFile} as the connected account. */
+    default DriveItem moveFile(long tenantId, String fileId, String newParentId) throws IOException {
+        return moveFile(tenantId, fileId, newParentId, Optional.empty());
+    }
 }

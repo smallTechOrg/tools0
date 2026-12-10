@@ -115,7 +115,7 @@ public class McpController {
         JsonObject args = params.get("arguments") instanceof JsonObject a ? a : new JsonObject();
         // Who may use tools0 (Zer0 identity); which documents they may see is still the audience in the arguments.
         McpIdentityGate.Decision decision = identity.check(tenantId, name, identityHeader);
-        DocsTools.Outcome outcome = decision.allowed() ? tools.call(tenantId, name, args)
+        DocsTools.Outcome outcome = decision.allowed() ? tools.call(tenantId, name, args, decision.identity())
                 : DocsTools.Outcome.fail(decision.reason());
         log.info("MCP tool call: tenant={} tool={} sub={} error={}", tenantId, name,
                 decision.identity() == null ? "-" : decision.identity().sub(), outcome.error() != null);

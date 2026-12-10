@@ -6,9 +6,11 @@ import com.tools0.source.SourceAccessException;
 import com.tools0.source.drive.DriveClient;
 import com.tools0.source.drive.DriveConnection;
 import com.tools0.source.drive.DriveConnector;
+import com.tools0.source.drive.DriveDelegation;
 import com.tools0.source.drive.DriveItem;
 import com.tools0.source.drive.DriveText;
 import com.tools0.source.drive.GoogleDriveClient;
+import com.tools0.zer0.Zer0Tokens;
 import java.io.IOException;
 import java.util.List;
 import java.util.Locale;
@@ -22,7 +24,8 @@ import org.springframework.stereotype.Component;
 
 /**
  * Google Drive writes over MCP (C13): create a Doc, Sheet, Slides file or folder, copy (clone) a file, move a file
- * to another folder. Every call runs as the Google account the admin connected; files and folders are named by
+ * to another folder. A call runs as the person asking when their verified Zer0 email is on the tenant's Workspace domain and domain-wide
+ * delegation is set up (SMA-185); otherwise as the Google account the admin connected. Files and folders are named by
  * Drive id only. A write never edits content, renames, deletes or shares anything. After a successful write a Drive
  * sync of the tenant is asked for, exactly as the Sources page's "Sync now" does, so the index follows.
  */
@@ -47,8 +50,11 @@ public class DriveActions {
     private final DriveClient drive;
     private final DriveConnector connector;
     private final SyncNow syncNow;
+    private final DriveDelegation delegation;
 
-    public DriveActions(DriveConnection connection, DriveClient drive, DriveConnector connector, SyncNow syncNow) {
+    public DriveActions(DriveConnection connection, DriveClient drive, DriveConnector connector, SyncNow syncNow,
+                        DriveDelegation delegation) {
+        this.delegation = delegation;
         this.connection = connection;
         this.drive = drive;
         this.connector = connector;
@@ -92,18 +98,20 @@ public class DriveActions {
                         List.of("file_id", "folder_id"), false));
     }
 
-    DocsTools.Outcome call(long tenantId, String name, JsonObject args) {
+    DocsTools.Outcome call(long tenantId, String name, JsonObject args, Zer0Tokens.Identity who) {
         try {
             if (!NAMES.contains(name)) {
                 return DocsTools.Outcome.fail("Unknown tool: " + name);
             }
-            if (connection.credential(tenantId).isEmpty()) {
+            // As the person asking when their email is on the tenant's verified Workspace domain, else the OAuth grant.
+            Optional<String> actAs = delegation.actAs(tenantId, who == null ? null : who.email());
+            if (actAs.isEmpty() && connection.credential(tenantId).isEmpty()) {
                 throw new ToolActions.NotConnected("Google Drive");
             }
             DriveItem item = switch (name) {
-                case "drive_create_file" -> create(tenantId, args);
-                case "drive_copy_file" -> copy(tenantId, args);
-                default -> move(tenantId, args);
+                case "drive_create_file" -> create(tenantId, args, actAs);
+                case "drive_copy_file" -> copy(tenantId, args, actAs);
+                default -> move(tenantId, args, actAs);
             };
             log.info("Drive write over MCP: tenant={} tool={} file={}", tenantId, name, item.id());
             return DocsTools.Outcome.ok(result(item, index(tenantId)));
@@ -124,7 +132,7 @@ public class DriveActions {
         }
     }
 
-    private DriveItem create(long tenantId, JsonObject args) throws IOException {
+    private DriveItem create(long tenantId, JsonObject args, Optional<String> actAs) throws IOException {
         String kind = DocsTools.text(args, "kind");
         if (kind == null || kind.isBlank()) {
             throw new DocsTools.BadArgument("kind is required");
@@ -155,26 +163,26 @@ public class DriveActions {
             }
             docText = Optional.of(new DriveClient.DocText(mediaType, text));
         }
-        return drive.createFile(tenantId, fileName, mimeType, folder, docText);
+        return drive.createFile(tenantId, fileName, mimeType, folder, docText, actAs);
     }
 
-    private DriveItem copy(long tenantId, JsonObject args) throws IOException {
+    private DriveItem copy(long tenantId, JsonObject args, Optional<String> actAs) throws IOException {
         String fileId = id(args, "file_id", true).orElseThrow();
         String newName = name(args, false);
         Optional<String> folder = id(args, "folder_id", false);
-        return drive.copyFile(tenantId, fileId, Optional.ofNullable(newName), folder);
+        return drive.copyFile(tenantId, fileId, Optional.ofNullable(newName), folder, actAs);
     }
 
-    private DriveItem move(long tenantId, JsonObject args) throws IOException {
+    private DriveItem move(long tenantId, JsonObject args, Optional<String> actAs) throws IOException {
         String fileId = id(args, "file_id", true).orElseThrow();
         String folder = id(args, "folder_id", true).orElseThrow();
-        return drive.moveFile(tenantId, fileId, folder);
+        return drive.moveFile(tenantId, fileId, folder, actAs);
     }
 
     /** What happened to the index: a Drive sync is asked for only when folders are chosen. Never fails the write. */
     private String index(long tenantId) {
         try {
-            if (connection.folders(tenantId).isEmpty()) {
+            if (connection.credential(tenantId).isEmpty() || connection.folders(tenantId).isEmpty()) {
                 return "not_indexed";
             }
             SyncNow.Result result = syncNow.request(tenantId, connector);

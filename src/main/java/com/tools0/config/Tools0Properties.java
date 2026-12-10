@@ -127,8 +127,24 @@ public record Tools0Properties(
 
     public record Drive(int syncIntervalMinutes, boolean syncOnStartup) {}
 
-    /** The OAuth client an admin signs in through to connect Google Drive. */
-    public record Google(String oauthClientId, String oauthClientSecret) {
+    /**
+     * The OAuth client an admin signs in through to connect Google Drive, and tools0's own KEYLESS service account for
+     * Workspace domain-wide delegation: its email ({@code delegationServiceAccount}) and numeric client ID
+     * ({@code delegationClientId}). tools0 signs as it through the IAM Credentials API with its runtime credentials;
+     * no key exists. Tenants authorise the client ID in their Admin console.
+     */
+    public record Google(String oauthClientId, String oauthClientSecret, String delegationServiceAccount,
+                         String delegationClientId) {
+
+        /** The settings as bound from the environment. */
+        @ConstructorBinding
+        public Google {
+        }
+
+        /** Without tools0's own delegation service account. */
+        public Google(String oauthClientId, String oauthClientSecret) {
+            this(oauthClientId, oauthClientSecret, "", "");
+        }
 
         public boolean configured() {
             return hasText(oauthClientId) && hasText(oauthClientSecret);

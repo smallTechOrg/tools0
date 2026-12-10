@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head><meta charset="utf-8"><title>tools0 Workspace access section</title></head>
+<body>
+<!-- The Google Workspace access section of the Sources page: authorise tools0's service account, check access. -->
+<th:block th:fragment="workspace(p)">
+  <h2 id="workspace">Google Workspace access</h2>
+
+  <div class="card pad" th:if="${p.state == 'unavailable'}" id="workspace-unavailable">
+    <p><b>Acting as people in your Google Workspace is not set up.</b></p>
+    <p>tools0 has no service account of its own on this server. Ask the person who runs tools0 to set
+      <code>TOOLS0_GOOGLE_DELEGATION_SERVICE_ACCOUNT</code> and <code>TOOLS0_GOOGLE_DELEGATION_CLIENT_ID</code>, or use your own service account under Gmail below. Until then Drive
+      changes are made as the Google account connected under Google Drive.</p>
+  </div>
+
+  <th:block th:if="${p.state == 'ready'}">
+    <div class="card pad" id="workspace-setup">
+      <p>With this, tools0 changes Google Drive <b>as the person asking</b>, so a file shared with them can be copied
+        and what they create is theirs. You need to be a Google Workspace administrator. tools0 only acts as people on
+        your own Workspace domains.</p>
+      <p class="sub" th:if="${p.ownKey}">Using your own service account (<b th:text="${p.serviceAccount}">sa</b>), added under Gmail.</p>
+      <p class="sub" th:if="${!p.ownKey}">Using tools0's service account. You do not need to create a key.</p>
+      <ol>
+        <li>Open the <a href="https://admin.google.com/ac/owl/domainwidedelegation" target="_blank" rel="noopener noreferrer">Admin console → Security → Access and data control → API controls → Domain-wide delegation</a>
+          and choose <b>Add new</b>.</li>
+        <li>Client ID: copy this number.
+          <input type="text" readonly id="workspace-client-id" th:value="${p.clientId}" onclick="this.select()"
+                 style="width:100%;margin-top:4px;font:13px ui-monospace,monospace;padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--text)"></li>
+        <li>OAuth scopes: copy this list (separated by commas).
+          <input type="text" readonly id="workspace-scopes" th:value="${p.scopes}" onclick="this.select()"
+                 style="width:100%;margin-top:4px;font:12px ui-monospace,monospace;padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--text)">
+          <ul class="sub">
+            <li th:each="s : ${p.scopeList}"><code th:text="${s}">scope</code>
+              <span th:if="${s.endsWith('/drive')}">— Drive changes as the person asking</span>
+              <span th:if="${s.endsWith('gmail.readonly')}">— read the mailboxes you choose and save attachments</span>
+              <span th:if="${s.endsWith('directory.user.readonly')}">— list your people and learn your domains</span></li>
+          </ul></li>
+        <li>Choose <b>Authorise</b>, then type your administrator email below and press <b>Check access</b>.</li>
+      </ol>
+      <form method="post" action="/admin/sources/workspace/check">
+        <input type="hidden" name="_csrf" th:value="${csrf}">
+        <p><input type="email" name="adminEmail" th:value="${p.adminEmail}" placeholder="admin@yourcompany.com" required
+                  style="width:100%;font:inherit;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--text)"></p>
+        <button class="primary" type="submit">Check access</button>
+      </form>
+      <p class="sub" style="margin-top:8px">The administrator must have the same email domain as the email you are
+        signed in with.</p>
+    </div>
+    <div class="card msg notice" th:if="${workspaceCheck != null}" id="workspace-check">
+      <div th:each="c : ${workspaceCheck.scopes}">
+        <b class="UP" th:if="${c.ok}">✓</b><b class="DOWN" th:if="${!c.ok}">✗</b>
+        <code th:text="${c.scope}">scope</code>: <span th:text="${c.text}">OK</span>
+      </div>
+    </div>
+    <div class="card" id="workspace-status">
+      <div class="row">
+        <div class="detail" th:if="${!p.domains.isEmpty()}">Verified domains: <b th:text="${#strings.listJoin(p.domains, ', ')}">example.com</b></div>
+        <div class="detail" th:if="${p.domains.isEmpty()}">No domain verified yet. Press Check access.</div>
+        <div class="state" th:classappend="${p.driveActive} ? 'UP' : 'OFF'"
+             th:text="${p.driveActive} ? 'Drive acts as the person' : 'Drive uses the connected account'">status</div>
+      </div>
+    </div>
+  </th:block>
+</th:block>
+</body>
+</html>

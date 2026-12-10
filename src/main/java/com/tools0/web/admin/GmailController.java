@@ -83,7 +83,7 @@ public class GmailController {
                              @RequestParam(name = "newMailboxes", required = false) String typed,
                              HttpServletRequest request, RedirectAttributes flash) {
         long tenantId = admin.tenantId();
-        if (connection.credential(tenantId).isEmpty()) {
+        if (!connection.hasAccess(tenantId)) {
             return failed(flash, "Add the service account key first.");
         }
         Map<String, List<String>> viewersOf = new LinkedHashMap<>();
@@ -128,6 +128,12 @@ public class GmailController {
             String address = raw.strip().toLowerCase(Locale.ROOT);
             chosen.putIfAbsent(address, new Mailbox(address, List.of()));
         }
+        for (String address : chosen.keySet()) {
+            if (!connection.mayActAs(tenantId, address)) {
+                return failed(flash, address + " is not on a domain verified under Google Workspace access. "
+                        + "Nothing was saved.");
+            }
+        }
         if (chosen.size() > MAX_MAILBOXES) {
             return failed(flash, "That is more than " + MAX_MAILBOXES + " mailboxes. Nothing was saved.");
         }
@@ -143,7 +149,7 @@ public class GmailController {
     public RedirectView loadDirectory(AdminPrincipal admin, @RequestParam(name = "adminEmail", required = false) String adminEmail,
                                       RedirectAttributes flash) {
         long tenantId = admin.tenantId();
-        if (connection.credential(tenantId).isEmpty()) {
+        if (!connection.hasAccess(tenantId)) {
             return failed(flash, "Add the service account key first.");
         }
         if (!Mailbox.valid(adminEmail)) {
@@ -171,7 +177,7 @@ public class GmailController {
     public RedirectView check(AdminPrincipal admin, RedirectAttributes flash) {
         long tenantId = admin.tenantId();
         List<Mailbox> mailboxes = connection.mailboxes(tenantId);
-        if (connection.credential(tenantId).isEmpty() || mailboxes.isEmpty()) {
+        if (!connection.hasAccess(tenantId) || mailboxes.isEmpty()) {
             return failed(flash, "Add the key and choose at least one mailbox first.");
         }
         List<CheckRow> rows = new ArrayList<>();
@@ -199,7 +205,7 @@ public class GmailController {
 
     @PostMapping(BASE + "/sync")
     public RedirectView sync(AdminPrincipal admin, RedirectAttributes flash) {
-        if (connection.credential(admin.tenantId()).isEmpty()) {
+        if (!connection.hasAccess(admin.tenantId())) {
             return failed(flash, "Add the service account key first.");
         }
         syncNow.request(admin.tenantId(), connector).flash(flash, "A Gmail sync is already running.");
