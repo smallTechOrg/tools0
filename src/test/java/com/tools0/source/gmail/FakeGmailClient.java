@@ -1,7 +1,9 @@
 package com.tools0.source.gmail;
 
 import com.tools0.source.SourceAccessException;
+import com.tools0.source.gmail.GmailClient.AttachmentInfo;
 import com.tools0.source.gmail.GmailClient.DirectoryUser;
+import com.tools0.source.gmail.GmailClient.MessageAttachments;
 import com.tools0.source.gmail.GmailClient.MailThread;
 import com.tools0.source.gmail.GmailClient.Message;
 import com.tools0.source.gmail.GmailClient.Profile;
@@ -36,6 +38,21 @@ public class FakeGmailClient implements GmailClient {
     public volatile String directoryAdminSeen;
     public volatile SourceAccessException directoryFailure;
     public int pageSize = 100;
+    /** Mailbox -> message id -> its attachments. */
+    public final Map<String, Map<String, MessageAttachments>> attachmentMessages = new LinkedHashMap<>();
+    /** Attachment id -> bytes. */
+    public final Map<String, byte[]> attachmentBytes = new LinkedHashMap<>();
+    /** One entry per attachment download: {@code mailbox:messageId:attachmentId}. */
+    public final List<String> attachmentReads = new CopyOnWriteArrayList<>();
+    /** Every Gmail search for message ids: {@code mailbox|query}. */
+    public final List<String> messageQueries = new CopyOnWriteArrayList<>();
+
+    /** A message with attachments in a mailbox; {@code bytes} are stored under each attachment's id. */
+    public void addAttachments(String mailbox, String messageId, String subject, AttachmentInfo... files) {
+        attachmentMessages.computeIfAbsent(mailbox, k -> new LinkedHashMap<>()).put(messageId,
+                new MessageAttachments(messageId, subject, "Ana <ana@example.com>", "Mon, 3 Nov 2026 09:00:00 +0000",
+                        List.of(files)));
+    }
 
     public void reset() {
         mailboxes.clear();
@@ -49,6 +66,10 @@ public class FakeGmailClient implements GmailClient {
         keyRejected = false;
         directoryAdminSeen = null;
         directoryFailure = null;
+        attachmentMessages.clear();
+        attachmentBytes.clear();
+        attachmentReads.clear();
+        messageQueries.clear();
     }
 
     /** Adds (or replaces) a one-message thread; the history id is the version. */
@@ -114,5 +135,33 @@ public class FakeGmailClient implements GmailClient {
             throw directoryFailure;
         }
         return List.copyOf(directory);
+    }
+
+    @Override
+    public List<String> messageIds(String keyJson, String mailbox, String query, int max) throws IOException {
+        check(keyJson, mailbox);
+        messageQueries.add(mailbox + "|" + query);
+        return attachmentMessages.getOrDefault(mailbox, Map.of()).keySet().stream().limit(max).toList();
+    }
+
+    @Override
+    public MessageAttachments attachments(String keyJson, String mailbox, String messageId) throws IOException {
+        check(keyJson, mailbox);
+        return attachmentMessages.getOrDefault(mailbox, Map.of()).get(messageId);
+    }
+
+    @Override
+    public byte[] attachment(String keyJson, String mailbox, String messageId, String attachmentId, long maxBytes)
+            throws IOException {
+        check(keyJson, mailbox);
+        attachmentReads.add(mailbox + ":" + messageId + ":" + attachmentId);
+        byte[] bytes = attachmentBytes.get(attachmentId);
+        if (bytes == null) {
+            throw new SourceAccessException("Gmail has no such attachment on that message.");
+        }
+        if (bytes.length > maxBytes) {
+            throw new TooLargeException("too large");
+        }
+        return bytes;
     }
 }

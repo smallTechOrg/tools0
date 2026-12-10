@@ -86,6 +86,16 @@ root.
   (the operator's key is shared), billing and plans, org-wide Enterprise Grid installs, a super-admin console
   (limits are set in SQL).
 
+## Phase 10 — Gmail attachments to Drive (SMA-186)
+
+- **Goal.** Zer0 can find an attachment of the asking person's own Gmail and save it into a Drive folder, optionally
+  converted to a Google format, as that person. Capability C15. Builds on Phase 9 (delegation).
+- **Built.** `mcp/GmailActions` (`gmail_list_attachments`, `gmail_save_attachment_to_drive`), `GmailClient.messageIds`,
+  `attachments`, `attachment`, `DriveClient.uploadFile`.
+- **Verify by hand.** After Phase 9's setup, as an editor: `gmail_list_attachments` with `query` of a mail you
+  received; then `gmail_save_attachment_to_drive` with its `message_id`, `attachment_id` and a `folder_id`; the file
+  opens from the returned link and you own it. Repeat with `convert: true` on a docx.
+
 ## Phase 9 — Acting as the requesting person (SMA-185)
 
 - **Goal.** Drive writes (C13) run as the person asking through Google Workspace domain-wide delegation, and any

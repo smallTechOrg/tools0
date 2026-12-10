@@ -50,10 +50,11 @@ tenant) and adds `X-Zer0-Identity`. On every `tools/call`:
      `linear_list_teams`, `trello_list_boards`. Feedback and corrections are code-only calls Zer0 makes for the same
      person, so they need no more than reading.
    - `editor`+: `linear_create_issue`, `trello_create_card`, `drive_create_file`, `drive_copy_file`,
-     `drive_move_file` (they create or change something outside tools0; `McpIdentityGate.REQUIRED`). Any tool not
+     `drive_move_file`, `gmail_save_attachment_to_drive` (they create or change something outside tools0; `McpIdentityGate.REQUIRED`). Any tool not
      listed as `editor`+ needs `viewer`+.
    The identity's verified `email` is also who the Drive write tools act as when the tenant has set up Workspace
-   delegation and the email is on its verified domain (C14); otherwise they use the connected Google account.
+   delegation and the email is on its verified domain (C14); otherwise they use the connected Google account. The Gmail
+   attachment tools (C15) read the mailbox of exactly that email and no other.
 4. A refusal is a tool result with `isError: true` and a plain reason ("You don't have access to tools0. Ask a Zer0
    admin."), never a JSON-RPC error. `initialize`, `ping` and `tools/list` are not filtered.
 

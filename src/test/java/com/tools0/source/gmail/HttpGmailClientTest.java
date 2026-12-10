@@ -117,6 +117,66 @@ class HttpGmailClientTest {
         server.stop(0);
     }
 
+    @Test
+    void messageIdsSearchesTheMailboxWithTheQueryAndALimit() throws IOException {
+        script.add(Resp.ok("{\"messages\":[{\"id\":\"m1\",\"threadId\":\"t1\"},{\"id\":\"m2\",\"threadId\":\"t2\"}]}"));
+
+        List<String> ids = client.messageIds(KEY, ANA, "has:attachment from:bob", 10);
+
+        assertThat(ids).containsExactly("m1", "m2");
+        Req r = requests.get(0);
+        assertThat(r.method()).isEqualTo("GET");
+        assertThat(r.path()).isEqualTo("/gmail/v1/users/ana%40example.com/messages");
+        assertThat(r.query()).contains("maxResults=10").contains("q=has%3Aattachment+from%3Abob");
+        assertThat(tokens.issued).containsExactly(ANA + "|" + HttpGmailClient.GMAIL_SCOPE);
+    }
+
+    @Test
+    void attachmentsAreTheNamedPartsWithAnAttachmentIdAtAnyDepth() throws IOException {
+        String nested = "{\"mimeType\":\"multipart/mixed\",\"filename\":\"\",\"body\":{\"size\":0},\"parts\":["
+                + part("text/plain", b64("hello"))
+                + ",{\"mimeType\":\"application/pdf\",\"filename\":\"a.pdf\",\"body\":{\"size\":1234,\"attachmentId\":\"AID-1\"}}"
+                + ",{\"mimeType\":\"multipart/related\",\"filename\":\"\",\"body\":{\"size\":0},\"parts\":["
+                + "{\"mimeType\":\"image/png\",\"filename\":\"logo.png\",\"body\":{\"size\":9,\"attachmentId\":\"AID-2\"}}"
+                + ",{\"mimeType\":\"image/png\",\"filename\":\"\",\"body\":{\"size\":9,\"attachmentId\":\"inline\"}}]}]}";
+        String payload = nested.substring(0, nested.length() - 1)
+                + ",\"headers\":[{\"name\":\"Subject\",\"value\":\"Invoice\"},{\"name\":\"From\",\"value\":\"Bob <bob@x.com>\"}]}";
+        script.add(Resp.ok("{\"id\":\"m1\",\"payload\":" + payload + "}"));
+
+        GmailClient.MessageAttachments m = client.attachments(KEY, ANA, "m1");
+
+        assertThat(m.subject()).isEqualTo("Invoice");
+        assertThat(m.from()).isEqualTo("Bob <bob@x.com>");
+        assertThat(m.attachments()).containsExactly(
+                new GmailClient.AttachmentInfo("AID-1", "a.pdf", "application/pdf", 1234),
+                new GmailClient.AttachmentInfo("AID-2", "logo.png", "image/png", 9));
+        assertThat(requests.get(0).path()).isEqualTo("/gmail/v1/users/ana%40example.com/messages/m1");
+        assertThat(requests.get(0).query()).isEqualTo("format=full");
+
+        script.add(Resp.error(404, "{\"error\":{\"code\":404,\"message\":\"Not Found\"}}"));
+        assertThat(client.attachments(KEY, ANA, "gone")).isNull();
+    }
+
+    @Test
+    void anAttachmentIsDownloadedFromTheBase64UrlDataAndTheSizeIsCapped() throws IOException {
+        byte[] bytes = {0, 1, (byte) 0xfb, (byte) 0xff, 42};
+        String data = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+        script.add(Resp.ok("{\"size\":5,\"data\":\"" + data + "\"}"));
+
+        assertThat(client.attachment(KEY, ANA, "m1", "AID-1", 100)).isEqualTo(bytes);
+        assertThat(requests.get(0).path()).isEqualTo("/gmail/v1/users/ana%40example.com/messages/m1/attachments/AID-1");
+
+        script.add(Resp.ok("{\"size\":500,\"data\":\"" + data + "\"}"));
+        assertThatThrownBy(() -> client.attachment(KEY, ANA, "m1", "AID-1", 100))
+                .isInstanceOf(GmailClient.TooLargeException.class);
+        script.add(Resp.ok("{\"size\":1,\"data\":\"" + data + "\"}")); // Gmail understated: decoded size is checked
+        assertThatThrownBy(() -> client.attachment(KEY, ANA, "m1", "AID-1", 3))
+                .isInstanceOf(GmailClient.TooLargeException.class);
+        script.add(Resp.error(404, "{\"error\":{\"code\":404}}"));
+        assertThatThrownBy(() -> client.attachment(KEY, ANA, "m1", "nope", 100))
+                .isInstanceOf(SourceAccessException.class).hasMessage("Gmail has no such attachment on that message.");
+    }
+
     // ---- JSON builders ---------------------------------------------------------------------
 
     static String b64(String text, Charset charset) {

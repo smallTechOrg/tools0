@@ -85,6 +85,8 @@ public class FakeDriveClient implements DriveClient {
         writes.clear();
         actors.clear();
         sharedOnlyWith.clear();
+        uploads.clear();
+        uploadTypes.clear();
         owners.clear();
         delegationRefusal = null;
         docTexts.clear();
@@ -216,6 +218,27 @@ public class FakeDriveClient implements DriveClient {
         owners.put(id, actAs.orElse("oauth"));
         writes.add("create:" + mimeType + ":" + name);
         return new DriveItem(id, name, mimeType, link(id), List.of(parent));
+    }
+
+    /** The bytes and media type of each uploaded file, by its new id. */
+    public final Map<String, byte[]> uploads = new LinkedHashMap<>();
+    public final Map<String, String> uploadTypes = new LinkedHashMap<>();
+
+    @Override
+    public DriveItem uploadFile(long tenantId, String name, String mediaType, byte[] content,
+                                Optional<String> convertTo, Optional<String> parentId, Optional<String> actAs)
+            throws IOException {
+        writeCalled(actAs);
+        String parent = parentId.orElse(MY_DRIVE);
+        requireFolder(parent);
+        String id = newId();
+        String mime = convertTo.orElse(mediaType);
+        putIn(parent, id, name, mime, Instant.now(), content, (long) content.length);
+        uploads.put(id, content);
+        uploadTypes.put(id, mediaType);
+        owners.put(id, actAs.orElse("oauth"));
+        writes.add("upload:" + mime + ":" + name);
+        return new DriveItem(id, name, mime, link(id), List.of(parent));
     }
 
     @Override

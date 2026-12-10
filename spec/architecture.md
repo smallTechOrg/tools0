@@ -353,6 +353,18 @@ Behaviour is C14. One place decides which service account key acts and whom it m
 - **Config.** `tools0.google.delegation-service-account` and `tools0.google.delegation-client-id`: optional plain
   environment variables in `deploy/deploy.sh`. No secret.
 
+## Gmail attachments to Drive (SMA-186)
+
+Behaviour is C15. `/mcp` -> `McpIdentityGate` (`gmail_save_attachment_to_drive` editor+) -> `DocsTools.call(..., identity)`
+-> `mcp/GmailActions` -> `GmailClient` (`messageIds`, `attachments`, `attachment`; as the caller's mailbox with
+`GmailConnection.keyJson`, after `hasAccess` and `mayActAs` checks) and `DriveClient.uploadFile(..., actAs)`
+(`DriveDelegation.actAs`). Gmail calls: `GET /gmail/v1/users/{email}/messages?q&maxResults`, `.../messages/{id}?format=full`
+(attachments are parts with a file name and `body.attachmentId`), `.../messages/{id}/attachments/{attachmentId}`
+(`data` base64url, decoded and size-checked against 25 MB). Drive call: `files.create` with `uploadType=resumable` (metadata
+`{name, parents, mimeType = Google format when converting}`, then the session URI, then the bytes in chunks; Drive documents
+multipart only up to 5 MB), `supportsAllDrives=true`. The index
+follows as for the Drive tools (`DriveActions.index`).
+
 ## Hosting
 
 tools0 is deployed to Cloud Run (project `ai-agent-boilerplate0`, `us-central1`) as a scale-to-zero service (max one

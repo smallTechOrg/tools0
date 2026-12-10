@@ -180,7 +180,7 @@ public class DriveActions {
     }
 
     /** What happened to the index: a Drive sync is asked for only when folders are chosen. Never fails the write. */
-    private String index(long tenantId) {
+    String index(long tenantId) {
         try {
             if (connection.credential(tenantId).isEmpty() || connection.folders(tenantId).isEmpty()) {
                 return "not_indexed";
@@ -198,14 +198,14 @@ public class DriveActions {
         }
     }
 
-    private static Map<String, Object> result(DriveItem item, String index) {
+    static Map<String, Object> result(DriveItem item, String index) {
         return DocsTools.obj("file_id", item.id(), "name", item.name(), "mime_type", item.mimeType(),
                 "web_view_link", item.webViewLink(),
                 "parent_ids", item.parentIds() == null ? List.of() : item.parentIds(), "index", index);
     }
 
     /** Drive's own refusals are passed on as they are; anything else (a network failure) gets a plain sentence. */
-    private static String plain(String message) {
+    static String plain(String message) {
         if (message != null && (message.equals(GoogleDriveClient.NOT_FOUND_MESSAGE)
                 || message.equals(GoogleDriveClient.NO_PERMISSION_MESSAGE)
                 || message.startsWith(GoogleDriveClient.NOT_ACCEPTED_PREFIX))) {
@@ -214,7 +214,7 @@ public class DriveActions {
         return "Google Drive could not be reached. Try again.";
     }
 
-    private static String name(JsonObject args, boolean required) {
+    static String name(JsonObject args, boolean required) {
         String v = DocsTools.text(args, "name");
         if (v == null || v.isBlank()) {
             if (required) {
@@ -229,7 +229,7 @@ public class DriveActions {
     }
 
     /** A Drive id: letters, digits, '-' and '_' only ("root" is one too). */
-    private static Optional<String> id(JsonObject args, String field, boolean required) {
+    static Optional<String> id(JsonObject args, String field, boolean required) {
         String v = DocsTools.text(args, field);
         if (v == null || v.isBlank()) {
             if (required) {

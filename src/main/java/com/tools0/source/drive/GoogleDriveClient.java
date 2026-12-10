@@ -77,6 +77,8 @@ public class GoogleDriveClient implements DriveClient {
     private static final String ITEM_FIELDS = "id, name, mimeType, webViewLink, parents";
     private static final Set<String> CREATABLE = Set.of(DriveText.GOOGLE_DOC, DriveText.GOOGLE_SHEET,
             DriveText.GOOGLE_SLIDES, DriveText.FOLDER);
+    private static final Set<String> CONVERTIBLE = Set.of(DriveText.GOOGLE_DOC, DriveText.GOOGLE_SHEET,
+            DriveText.GOOGLE_SLIDES);
     private static final String IS_FOLDER = "mimeType = '" + DriveText.FOLDER + "'";
     private static final int PAGE_SIZE = 1000;
     private static final int CONNECT_TIMEOUT_MS = 20_000;
@@ -284,6 +286,27 @@ public class GoogleDriveClient implements DriveClient {
             } else {
                 create = drive.files().create(metadata);
             }
+            return toDriveItem(create.setSupportsAllDrives(true).setFields(ITEM_FIELDS).execute());
+        } catch (IOException e) {
+            throw translateWrite(e, actAs.isPresent());
+        }
+    }
+
+    @Override
+    public DriveItem uploadFile(long tenantId, String name, String mediaType, byte[] content,
+                                Optional<String> convertTo, Optional<String> parentId, Optional<String> actAs)
+            throws IOException {
+        if (convertTo.isPresent() && !CONVERTIBLE.contains(convertTo.get())) {
+            throw new IllegalArgumentException("Cannot convert an upload to " + convertTo.get());
+        }
+        File metadata = new File().setName(name);
+        convertTo.ifPresent(metadata::setMimeType);
+        parentId.ifPresent(id -> metadata.setParents(List.of(id)));
+        try {
+            Drive.Files.Create create = writer(tenantId, actAs).files()
+                    .create(metadata, new ByteArrayContent(mediaType, content));
+            // Resumable upload (metadata -> session URI -> bytes), which Drive documents for files over 5 MB; the
+            // 25 MB cap of C15 would be too much for one multipart request. The library sends the bytes in chunks.
             return toDriveItem(create.setSupportsAllDrives(true).setFields(ITEM_FIELDS).execute());
         } catch (IOException e) {
             throw translateWrite(e, actAs.isPresent());

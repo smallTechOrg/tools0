@@ -604,3 +604,55 @@ Workspace can switch it on itself from the Sources page; nobody creates a key un
 > **Assumed:** delegation needs a passed *Check access* even for tenants with their own key; until then Drive keeps
 > using the OAuth grant, so nothing changes silently for existing tenants.
 
+## C15. Save Gmail attachments to Drive (SMA-186, Phase 10)
+
+People ask Zer0 to put a file they received by email into a Drive folder. An email attachment is not a Drive file, so
+`drive_copy_file` cannot do it. Two MCP tools do (arguments in spec/mcp.md). Both act only on the **asking person's
+own mailbox**: the mailbox is their verified Zer0 `email`, never an argument.
+
+- **Who may.** Reading needs Workspace delegation for that email (C14): the tenant has tools0's service account (with
+  a verified domain containing the email) or its own pasted key. Without it: "tools0 can't read your Gmail yet. An
+  admin can set up Google Workspace access on tools0's Sources page." An email outside the verified domains (tools0's
+  key): "tools0 can only read the Gmail of people on this company's verified Google Workspace domain, and your email
+  isn't on one." No email sent: "tools0 needs your email to read your Gmail, and none was sent." Needs no mailbox
+  to be chosen for indexing (C9); this is on-demand and nothing read is stored in tools0.
+- **Find** (`gmail_list_attachments`, viewer, read-only). By `message_id`, or by a Gmail search `query` (tools0 adds
+  `has:attachment`; up to 10 messages, only those with attachments). Each attachment: id, file name, media type, size.
+- **Save** (`gmail_save_attachment_to_drive`, editor). Takes the message id, either the attachment id or its file
+  name, a target `folder_id`, an optional new `name`, and optional `convert`. Gmail's attachment ids can change between
+  reads, so the message is read again and the attachment is matched by id, else by file name (case-insensitive; two
+  with the same name need the id). The attachment is downloaded (`users.messages.attachments.get`, scope
+  `gmail.readonly`, as the caller) and uploaded with Drive `files.create` as a resumable upload (`uploadType=resumable`: metadata, then the session URI, then the bytes; `supportsAllDrives=true`) as the
+  caller when C14 applies to them, else as the connected Google account (not connected: the Drive not-connected
+  message). The result is the new file's id, name, type, link and folder, plus `index`, as for the Drive tools.
+- **Convert.** `convert: true` asks Drive to turn Word (doc, docx, odt, rtf, txt), Excel (xls, xlsx, ods, csv) and
+  PowerPoint (ppt, pptx, odp) files into a Google Doc, Sheet or Slides; the name loses its extension unless a name was
+  given. Any other file with `convert: true` is refused before download. Default: the original format.
+- **Size limit.** 25 MB. Over it (by Gmail's reported size, or after download): "<file> is 26.0 MB; tools0 saves
+  attachments up to 25 MB. Download it from Gmail and upload it to Drive yourself." Nothing is uploaded.
+- **Failures.** Unknown message in the caller's mailbox: "Gmail has no message with that id in your mailbox." (also
+  for another person's message id). No matching attachment: the message's attachment names are listed. Google's
+  refusals use the Gmail delegation messages of C9. Keys, tokens and Google error bodies are never shown or logged;
+  attachment contents and file names are never logged.
+
+**Acceptance criteria** (tests in `./mvnw -q verify`, against fakes; the real HTTP clients against local servers):
+
+- [ ] `tools/list` has `gmail_list_attachments` (read-only) and `gmail_save_attachment_to_drive` (not read-only, not
+      destructive); a viewer may list but not save.
+- [ ] Listing by message id and by query shows each attachment's id, name, type and size; only the caller's mailbox
+      is ever queried, whatever else is passed; another person's message id is "not found".
+- [ ] Saving uploads the attachment's bytes to the folder as the caller and returns id, name, link and folder; a
+      new name and a file name instead of an id work; a stale id falls back to the file name.
+- [ ] `convert: true` makes a Google Doc or Sheet from docx or xlsx; default keeps the original; a PDF with convert
+      is refused without downloading.
+- [ ] Over 25 MB (reported or actual) is refused with the size message and nothing is uploaded.
+- [ ] A tenant with its own key and no delegation reads as the caller and uploads with the OAuth grant; with neither
+      delegation nor a Drive grant the not-connected message is returned before any download.
+- [ ] A caller outside the verified domain, or a tenant with no Workspace access, cannot read any mailbox.
+- [ ] The real Gmail client lists messages, finds attachments in nested parts, downloads base64url data and caps size;
+      the real Drive client uploads through a resumable session (session URI, then chunked PUTs, including a body over 5 MB) with optional conversion (local fake servers).
+
+> **Assumed:** Drive's resumable upload and import conversion work as documented for files up to 25 MB; only a live
+> check confirms them. **Assumed:** Drive's import conversion handles the media types above; the live check confirms it.
+> **Assumed:** a message with an attachment that has no `attachmentId` (inline body data) is not listed.
+

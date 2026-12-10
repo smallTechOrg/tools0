@@ -204,6 +204,81 @@ public class HttpGmailClient implements GmailClient {
         return users;
     }
 
+    /** mapping: GET /gmail/v1/users/{email}/messages?q&maxResults -> {messages: [{id, threadId}]}. */
+    @Override
+    public List<String> messageIds(String keyJson, String mailbox, String query, int max) throws IOException {
+        String path = userPath(mailbox) + "/messages?maxResults=" + Math.max(1, Math.min(max, 100))
+                + (query == null || query.isBlank() ? "" : "&q=" + enc(query));
+        JsonObject r = object(call(keyJson, mailbox, GMAIL_SCOPE, gmailBase, path, mailbox, false));
+        List<String> ids = new ArrayList<>();
+        for (JsonObject m : objects(r, "messages")) {
+            if (text(m, "id") != null) {
+                ids.add(text(m, "id"));
+            }
+        }
+        return ids;
+    }
+
+    /**
+     * mapping: GET /gmail/v1/users/{email}/messages/{id}?format=full -> {id, payload: {headers, parts: [... {filename,
+     * mimeType, body: {size, attachmentId}}]}}. Parts with a file name and an attachmentId are the attachments.
+     */
+    @Override
+    public MessageAttachments attachments(String keyJson, String mailbox, String messageId) throws IOException {
+        JsonElement raw = call(keyJson, mailbox, GMAIL_SCOPE, gmailBase,
+                userPath(mailbox) + "/messages/" + enc(messageId) + "?format=full", mailbox, true);
+        if (raw == null) {
+            return null;
+        }
+        JsonObject m = object(raw);
+        JsonObject payload = m.get("payload") instanceof JsonObject p ? p : new JsonObject();
+        List<AttachmentInfo> found = new ArrayList<>();
+        collectAttachments(payload, found);
+        return new MessageAttachments(text(m, "id"), header(payload, "Subject"), header(payload, "From"),
+                header(payload, "Date"), found);
+    }
+
+    private static void collectAttachments(JsonObject part, List<AttachmentInfo> found) {
+        String filename = text(part, "filename");
+        JsonObject body = part.get("body") instanceof JsonObject b ? b : null;
+        String attachmentId = text(body, "attachmentId");
+        if (filename != null && !filename.isBlank() && attachmentId != null) {
+            found.add(new AttachmentInfo(attachmentId, filename.strip(), text(part, "mimeType"), number(body, "size")));
+        }
+        for (JsonObject child : objects(part, "parts")) {
+            collectAttachments(child, found);
+        }
+    }
+
+    /** mapping: GET /gmail/v1/users/{email}/messages/{id}/attachments/{attachmentId} -> {size, data (base64url)}. */
+    @Override
+    public byte[] attachment(String keyJson, String mailbox, String messageId, String attachmentId, long maxBytes)
+            throws IOException {
+        JsonElement raw = call(keyJson, mailbox, GMAIL_SCOPE, gmailBase, userPath(mailbox) + "/messages/"
+                + enc(messageId) + "/attachments/" + enc(attachmentId), mailbox, true);
+        if (raw == null) {
+            throw new SourceAccessException("Gmail has no such attachment on that message.");
+        }
+        JsonObject r = object(raw);
+        if (number(r, "size") > maxBytes) {
+            throw new TooLargeException("The attachment is larger than " + maxBytes + " bytes");
+        }
+        String data = text(r, "data");
+        if (data == null) {
+            throw new IOException("Google sent a reply tools0 could not read");
+        }
+        byte[] bytes;
+        try {
+            bytes = java.util.Base64.getUrlDecoder().decode(data);
+        } catch (IllegalArgumentException e) {
+            throw new IOException("Google sent a reply tools0 could not read");
+        }
+        if (bytes.length > maxBytes) {
+            throw new TooLargeException("The attachment is larger than " + maxBytes + " bytes");
+        }
+        return bytes;
+    }
+
     // ---- MIME ------------------------------------------------------------------------------
 
     private static String body(JsonObject payload, List<String> attachments) {
