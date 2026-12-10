@@ -84,3 +84,10 @@ Run started: 2026-11-17 01:24 IST.
   tables, which showed up as random 401s, foreign-key errors and nulls. → Slice b used its own database
   (`createdb tools0_test_sliceb` + `TOOLS0_TEST_DATABASE_URL`). Lesson: give each parallel slice its own
   test database, and run the final gate alone.
+- **The handback was forced before the phase finished.** A `[handback-send-enforce]` prompt arrived while
+  slice a was still running, so an interim "not done" report went to the caller. The run then continued:
+  slice a reported, then qa-auditor, then the commit. → A second, final handback follows. Lesson: the
+  enforcer should not fire while the orchestrator still has live child agents.
+- **Audit drift was small and closed in one round.** qa-auditor found 6 Low divergences: 5 were behaviour
+  the spec didn't record, and 1 was a not-connected text when the grant is removed mid-call. Spec and code
+  fixes ran in parallel on disjoint paths, then the full gate was re-run on a private database.

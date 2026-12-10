@@ -6,8 +6,10 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 import com.google.gson.Gson;
@@ -17,6 +19,7 @@ import com.google.gson.JsonParser;
 import com.tools0.IntegrationTest;
 import com.tools0.job.SyncNow;
 import com.tools0.source.Folder;
+import com.tools0.source.SourceAccessException;
 import com.tools0.source.SyncRun;
 import com.tools0.source.SyncService;
 import com.tools0.source.drive.DriveClient;
@@ -25,6 +28,7 @@ import com.tools0.source.drive.DriveConnector;
 import com.tools0.source.drive.DriveTestSetup;
 import com.tools0.source.drive.DriveText;
 import com.tools0.source.drive.FakeDriveClient;
+import com.tools0.source.drive.GoogleDriveClient;
 import com.tools0.web.admin.FakeGoogleConfig;
 import com.tools0.zer0.FakeZer0;
 import java.time.Instant;
@@ -348,6 +352,33 @@ class DriveActionsMcpTest extends IntegrationTest {
         assertThat(error("drive_move_file", args("file_id", "orig-1", "folder_id", "archive")))
                 .isEqualTo(NOT_CONNECTED);
         assertThat(drive.writes).isEmpty();
+    }
+
+    /**
+     * The grant is removed after DriveActions' own check but before Drive is called: the Drive client's own
+     * "not connected" refusal is given in the same words as that check, for each tool.
+     */
+    @Test
+    void aGrantRemovedMidCallGivesTheSameNotConnectedMessage() throws Exception {
+        connect();
+        DriveClient racing = mock(DriveClient.class);
+        SourceAccessException gone = new SourceAccessException(GoogleDriveClient.NOT_CONNECTED_MESSAGE);
+        when(racing.createFile(anyLong(), any(), any(), any(), any())).thenThrow(gone);
+        when(racing.copyFile(anyLong(), any(), any(), any())).thenThrow(gone);
+        when(racing.moveFile(anyLong(), any(), any())).thenThrow(gone);
+        DriveActions actions = new DriveActions(connection, racing, connector, syncNow);
+
+        Map<String, JsonObject> calls = Map.of(
+                "drive_create_file", JsonParser.parseString("{\"kind\":\"doc\",\"name\":\"x\"}").getAsJsonObject(),
+                "drive_copy_file", JsonParser.parseString("{\"file_id\":\"orig-1\"}").getAsJsonObject(),
+                "drive_move_file", JsonParser.parseString("{\"file_id\":\"orig-1\",\"folder_id\":\"archive\"}")
+                        .getAsJsonObject());
+        for (var c : calls.entrySet()) {
+            DocsTools.Outcome outcome = actions.call(tenant.id(), c.getKey(), c.getValue());
+            assertThat(outcome.result()).as(c.getKey()).isNull();
+            assertThat(outcome.error()).as(c.getKey()).isEqualTo(NOT_CONNECTED);
+        }
+        verify(syncNow, never()).request(anyLong(), any());
     }
 
     @Test

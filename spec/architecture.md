@@ -295,16 +295,20 @@ spec/roadmap.md, Phase 8.
   - create a Doc with text: `files.create` multipart upload, metadata mimeType
     `application/vnd.google-apps.document`, media `text/plain` or `text/markdown` (UTF-8). Drive converts it.
   - copy: `files.copy(fileId)` with `{name?, parents?}`.
-  - move: `files.get(fileId, fields=parents)`, then `files.update(fileId)` with `addParents=<new>` and
+  - move: `files.get(fileId)`, then `files.update(fileId)` with `addParents=<new>` and
     `removeParents=<all current parents>` and an empty body. When the new folder is already the only parent,
-    no update is sent.
+    no update is sent. Moving into `root` first calls `files.get("root", fields=id)` to find My Drive's real id,
+    because Drive reports parents by real id.
 - **Errors.** `GoogleDriveClient.translate` keeps its rules (401 or `invalid_grant`: reconnect) and adds: a 403
   whose reason is `insufficientPermissions` or `ACCESS_TOKEN_SCOPE_INSUFFICIENT` becomes
   `SourceAccessException(WRITE_SCOPE_MESSAGE)`; a 403 `insufficientFilePermissions` becomes
   `IOException(NO_PERMISSION_MESSAGE)`; a 404 becomes `IOException(NOT_FOUND_MESSAGE)`; any other HTTP error of a
   write becomes `IOException("Google Drive did not accept the request: <Google's reason code>")` (reason code
-  only, sanitised like `HttpGoogleOAuth.errorCode`). `DriveActions` returns these messages unchanged as the tool
-  error. Texts are in C13 and are public constants on `GoogleDriveClient`.
+  only, sanitised like `HttpGoogleOAuth.errorCode`). `DriveActions` returns these messages and every
+  `SourceAccessException` unchanged as the tool error, with one exception: a `SourceAccessException` whose message
+  is `GoogleDriveClient.NOT_CONNECTED_MESSAGE` (the grant was removed while the call ran) becomes C13's
+  not-connected text; any other `IOException` (a network failure) becomes the
+  "could not be reached" text. Texts are in C13 and are public constants on `GoogleDriveClient`.
   > **Assumed:** copying a folder is refused by Drive with a 4xx whose reason code is passed on; tools0 does not
   > look the file up first.
 - **Scope.** `GoogleOAuth.DRIVE_SCOPE` = `https://www.googleapis.com/auth/drive`; `HttpGoogleOAuth.SCOPES` =

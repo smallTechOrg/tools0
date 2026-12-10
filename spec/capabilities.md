@@ -479,12 +479,16 @@ arguments and results are in spec/mcp.md; the Drive calls in spec/architecture.m
 - **Reconnect once.** Tenants connected before SMA-180 hold a read-only grant. Their syncs and answers keep
   working unchanged. Their write calls fail with "Google Drive is connected read-only. An admin must reconnect
   Google on the Sources page to enable Drive writes." Reconnecting (C2, *Connect Google Drive* again) grants the
-  full scope and keeps the folder selection.
+  full scope and keeps the folder selection. One exception: a move into the folder that is already the file's only
+  folder sends no change to Drive, so it succeeds even on a read-only grant.
 - **Failures.** Every failure is a tool error with a plain reason, never a partial success. Drive not connected:
   "Google Drive is not connected in tools0. An admin can connect it on tools0's Sources page." A revoked grant:
   the C2 reconnect message. The account may see but not change the file or folder: "The connected Google account
   is not allowed to change that file or folder." Other Drive refusals: "Google Drive did not accept the request:
-  <reason>". Nothing in a message contains a token or the request URL.
+  <reason>". Setup errors are passed on as they are: "Google Drive setup is incomplete. See the Sources page." and
+  "The stored Google sign-in cannot be read with the current TOOLS0_ENCRYPTION_KEY. Reconnect Google Drive on the
+  Sources page." A network or other error that is not a Drive refusal: "Google Drive could not be reached. Try
+  again." Nothing in a message contains a token or the request URL.
 - **Logging.** Each write logs tenant, tool and the affected file id at INFO. Names and text are never logged.
 
 **Acceptance criteria** (each is a test in `./mvnw -q verify`, against the fake Drive unless noted):

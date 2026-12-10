@@ -34,7 +34,6 @@ public class DriveActions {
     static final int MAX_TEXT = 200_000;
     static final int MAX_ID = 200;
     private static final Pattern ID = Pattern.compile("[A-Za-z0-9_-]+");
-    private static final String NOT_ACCEPTED = "Google Drive did not accept the request: ";
 
     static final Set<String> NAMES = Set.of("drive_create_file", "drive_copy_file", "drive_move_file");
 
@@ -108,7 +107,13 @@ public class DriveActions {
             };
             log.info("Drive write over MCP: tenant={} tool={} file={}", tenantId, name, item.id());
             return DocsTools.Outcome.ok(result(item, index(tenantId)));
-        } catch (ToolActions.NotConnected | SourceAccessException e) {
+        } catch (ToolActions.NotConnected e) {
+            return DocsTools.Outcome.fail(e.getMessage());
+        } catch (SourceAccessException e) {
+            // The grant was removed between the check above and the Drive call: same words as that check.
+            if (GoogleDriveClient.NOT_CONNECTED_MESSAGE.equals(e.getMessage())) {
+                return DocsTools.Outcome.fail(new ToolActions.NotConnected("Google Drive").getMessage());
+            }
             return DocsTools.Outcome.fail(e.getMessage());
         } catch (IOException e) {
             log.warn("Drive write {} failed for tenant {}: {}", name, tenantId, e.getClass().getSimpleName());
@@ -191,7 +196,8 @@ public class DriveActions {
     /** Drive's own refusals are passed on as they are; anything else (a network failure) gets a plain sentence. */
     private static String plain(String message) {
         if (message != null && (message.equals(GoogleDriveClient.NOT_FOUND_MESSAGE)
-                || message.equals(GoogleDriveClient.NO_PERMISSION_MESSAGE) || message.startsWith(NOT_ACCEPTED))) {
+                || message.equals(GoogleDriveClient.NO_PERMISSION_MESSAGE)
+                || message.startsWith(GoogleDriveClient.NOT_ACCEPTED_PREFIX))) {
             return message;
         }
         return "Google Drive could not be reached. Try again.";

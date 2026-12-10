@@ -76,12 +76,14 @@ Annotations: the read tools (`ask_docs`, `search_docs`, `read_document`, `linear
   Sources page." The create, copy and move tools run as soon as they are called: Zer0 asks the person to confirm
   first.
 - **Drive writes** (C13). Ids, not names: `file_id` and `folder_id` are Drive ids (letters, digits, `-`, `_`;
-  `folder_id` may be `root`, the top of My Drive). Limits: `name` 250 characters, `text` 200,000 characters.
+  at most 200 characters; `folder_id` may be `root`, the top of My Drive). Limits: `name` 250 characters, `text`
+  200,000 characters. `kind` and `text_format` are trimmed and case-insensitive.
   `drive_create_file` without `folder_id` creates at the top of My Drive; `drive_copy_file` without `folder_id`
   copies into the original's folder and without `name` lets Drive name it "Copy of …". `drive_copy_file`'s
   description says it copies, clones or duplicates a file. `index` says what happened to the index:
   `sync_started`, `sync_requested`, `sync_already_running`, `sync_failed` (the write still succeeded) or
-  `not_indexed` (no Drive folder is chosen). A read-only Drive grant answers "Google Drive is connected read-only.
+  `not_indexed` (no Drive folder is chosen). On HTTP transport without a sync job, the write waits for the sync
+  to finish and then reports `sync_started`. A read-only Drive grant answers "Google Drive is connected read-only.
   An admin must reconnect Google on the Sources page to enable Drive writes."
 
 ## Not offered over MCP
