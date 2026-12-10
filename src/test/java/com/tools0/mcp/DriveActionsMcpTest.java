@@ -80,6 +80,7 @@ class DriveActionsMcpTest extends IntegrationTest {
     @Autowired FakeDriveClient drive;
     @Autowired DriveConnection connection;
     @Autowired DriveConnector connector;
+    @Autowired com.tools0.source.drive.DriveDelegation delegation;
     @Autowired SyncService syncService;
     @MockitoSpyBean SyncNow syncNow;
 
@@ -363,10 +364,10 @@ class DriveActionsMcpTest extends IntegrationTest {
         connect();
         DriveClient racing = mock(DriveClient.class);
         SourceAccessException gone = new SourceAccessException(GoogleDriveClient.NOT_CONNECTED_MESSAGE);
-        when(racing.createFile(anyLong(), any(), any(), any(), any())).thenThrow(gone);
-        when(racing.copyFile(anyLong(), any(), any(), any())).thenThrow(gone);
-        when(racing.moveFile(anyLong(), any(), any())).thenThrow(gone);
-        DriveActions actions = new DriveActions(connection, racing, connector, syncNow);
+        when(racing.createFile(anyLong(), any(), any(), any(), any(), any())).thenThrow(gone);
+        when(racing.copyFile(anyLong(), any(), any(), any(), any())).thenThrow(gone);
+        when(racing.moveFile(anyLong(), any(), any(), any())).thenThrow(gone);
+        DriveActions actions = new DriveActions(connection, racing, connector, syncNow, delegation);
 
         Map<String, JsonObject> calls = Map.of(
                 "drive_create_file", JsonParser.parseString("{\"kind\":\"doc\",\"name\":\"x\"}").getAsJsonObject(),
@@ -374,7 +375,7 @@ class DriveActionsMcpTest extends IntegrationTest {
                 "drive_move_file", JsonParser.parseString("{\"file_id\":\"orig-1\",\"folder_id\":\"archive\"}")
                         .getAsJsonObject());
         for (var c : calls.entrySet()) {
-            DocsTools.Outcome outcome = actions.call(tenant.id(), c.getKey(), c.getValue());
+            DocsTools.Outcome outcome = actions.call(tenant.id(), c.getKey(), c.getValue(), null);
             assertThat(outcome.result()).as(c.getKey()).isNull();
             assertThat(outcome.error()).as(c.getKey()).isEqualTo(NOT_CONNECTED);
         }

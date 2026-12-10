@@ -25,6 +25,9 @@
 #   TOOLS0_ENCRYPTION_KEY")
 #   TOOLS0_MCP_TOKEN=tools0-mcp-token  (the bearer token Zer0 calls /mcp with; same value as Zer0's
 #   zer0-mcp-token-tools0. Per-tenant tokens in the database keep working besides it)
+#   TOOLS0_GOOGLE_DELEGATION_KEY=tools0-google-delegation-key  (the JSON key of tools0's own Workspace delegation
+#   service account: companies authorise its client ID on the Sources page instead of making keys; README "Google
+#   Workspace access"). Create: gcloud secrets create tools0-google-delegation-key --data-file key.json
 # Deleting the secret (or disabling its versions) and deploying again removes the env var: --set-secrets replaces the set.
 # Everything else is a plain environment variable taken from THIS process's environment (GitHub Actions fills it from
 # the `production` environment's variables; see README "Deploying to Cloud Run"). Those values are written to a
@@ -100,7 +103,8 @@ SECRET_ENV=(TOOLS0_LLM_API_KEY=tools0-router0-api-key TOOLS0_SLACK_BOT_TOKEN=too
   TOOLS0_CRON_TOKEN=tools0-cron-token)
 # Attached only when the secret exists in Secret Manager (see resolve_optional_secrets).
 OPTIONAL_SECRET_ENV=(TOOLS0_ENCRYPTION_KEY_PREVIOUS=tools0-encryption-key-previous
-  TOOLS0_SLACK_SIGNING_SECRET=tools0-slack-signing-secret TOOLS0_MCP_TOKEN=tools0-mcp-token)
+  TOOLS0_SLACK_SIGNING_SECRET=tools0-slack-signing-secret TOOLS0_MCP_TOKEN=tools0-mcp-token
+  TOOLS0_GOOGLE_DELEGATION_KEY=tools0-google-delegation-key)
 ATTACHED_SECRET_ENV=("${SECRET_ENV[@]}")
 build_set_secrets() {
   SET_SECRETS="$(for p in "${ATTACHED_SECRET_ENV[@]}"; do printf '%s:latest,' "$p"; done)"; SET_SECRETS="${SET_SECRETS%,}"

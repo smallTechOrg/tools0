@@ -5,6 +5,7 @@ import com.tools0.crypto.TokenCipher;
 import com.tools0.source.Folder;
 import com.tools0.source.SourceAccessException;
 import com.tools0.source.SourceCredential;
+import com.tools0.source.gmail.HttpGmailClient;
 import com.google.api.client.http.ByteArrayContent;
 import com.google.api.client.http.HttpRequestInitializer;
 import com.google.api.client.http.HttpResponseException;
@@ -59,6 +60,13 @@ public class GoogleDriveClient implements DriveClient {
             "Google Drive has no file or folder with that id, or the connected account cannot see it.";
     public static final String NO_PERMISSION_MESSAGE =
             "The connected Google account is not allowed to change that file or folder.";
+    /** The same refusals when the call was made as the person asking (domain-wide delegation, SMA-185). */
+    public static final String NOT_FOUND_AS_USER_MESSAGE =
+            "Google Drive has no file or folder with that id, or you cannot see it.";
+    public static final String NO_PERMISSION_AS_USER_MESSAGE = "You are not allowed to change that file or folder.";
+    public static final String DELEGATION_DENIED_MESSAGE = "Google did not accept tools0's delegated Drive access. "
+            + "Check that " + HttpGmailClient.DRIVE_SCOPE + " is added to tools0's service account client under "
+            + "Domain-wide delegation in the Google Admin console.";
     /** Followed by Google's reason code. */
     public static final String NOT_ACCEPTED_PREFIX = "Google Drive did not accept the request: ";
 
@@ -85,21 +93,24 @@ public class GoogleDriveClient implements DriveClient {
     private final Tools0Properties.Google google;
     private final DriveConnection connection;
     private final TokenCipher cipher;
+    private final DriveDelegation delegation;
     private final Map<Long, Session> sessions = new ConcurrentHashMap<>();
     /** Null in production: Google's own addresses. Tests point these at a local stand-in. */
     private final String driveRootUrl;
     private final URI tokenServerUri;
 
     @Autowired
-    public GoogleDriveClient(Tools0Properties props, DriveConnection connection, TokenCipher cipher) {
-        this(props, connection, cipher, null, null);
+    public GoogleDriveClient(Tools0Properties props, DriveConnection connection, TokenCipher cipher,
+                             DriveDelegation delegation) {
+        this(props, connection, cipher, delegation, null, null);
     }
 
-    GoogleDriveClient(Tools0Properties props, DriveConnection connection, TokenCipher cipher, String driveRootUrl,
-                      URI tokenServerUri) {
+    GoogleDriveClient(Tools0Properties props, DriveConnection connection, TokenCipher cipher,
+                      DriveDelegation delegation, String driveRootUrl, URI tokenServerUri) {
         this.google = props.google();
         this.connection = connection;
         this.cipher = cipher;
+        this.delegation = delegation;
         this.driveRootUrl = driveRootUrl;
         this.tokenServerUri = tokenServerUri;
     }
@@ -247,7 +258,7 @@ public class GoogleDriveClient implements DriveClient {
 
     @Override
     public DriveItem createFile(long tenantId, String name, String mimeType, Optional<String> parentId,
-                                Optional<DocText> docText) throws IOException {
+                                Optional<DocText> docText, Optional<String> actAs) throws IOException {
         if (!CREATABLE.contains(mimeType)) {
             throw new IllegalArgumentException("Cannot create a file of type " + mimeType);
         }
@@ -263,7 +274,7 @@ public class GoogleDriveClient implements DriveClient {
         File metadata = new File().setName(name).setMimeType(mimeType);
         parentId.ifPresent(id -> metadata.setParents(List.of(id)));
         try {
-            Drive drive = drive(tenantId);
+            Drive drive = writer(tenantId, actAs);
             Drive.Files.Create create;
             if (docText.isPresent()) {
                 byte[] text = docText.get().text().getBytes(StandardCharsets.UTF_8);
@@ -275,30 +286,31 @@ public class GoogleDriveClient implements DriveClient {
             }
             return toDriveItem(create.setSupportsAllDrives(true).setFields(ITEM_FIELDS).execute());
         } catch (IOException e) {
-            throw translateWrite(e);
+            throw translateWrite(e, actAs.isPresent());
         }
     }
 
     @Override
-    public DriveItem copyFile(long tenantId, String fileId, Optional<String> newName, Optional<String> parentId)
-            throws IOException {
+    public DriveItem copyFile(long tenantId, String fileId, Optional<String> newName, Optional<String> parentId,
+                              Optional<String> actAs) throws IOException {
         File metadata = new File();
         newName.ifPresent(metadata::setName);
         parentId.ifPresent(id -> metadata.setParents(List.of(id)));
         try {
-            return toDriveItem(drive(tenantId).files().copy(fileId, metadata)
+            return toDriveItem(writer(tenantId, actAs).files().copy(fileId, metadata)
                     .setSupportsAllDrives(true)
                     .setFields(ITEM_FIELDS)
                     .execute());
         } catch (IOException e) {
-            throw translateWrite(e);
+            throw translateWrite(e, actAs.isPresent());
         }
     }
 
     @Override
-    public DriveItem moveFile(long tenantId, String fileId, String newParentId) throws IOException {
+    public DriveItem moveFile(long tenantId, String fileId, String newParentId, Optional<String> actAs)
+            throws IOException {
         try {
-            Drive drive = drive(tenantId);
+            Drive drive = writer(tenantId, actAs);
             File current = drive.files().get(fileId).setSupportsAllDrives(true).setFields(ITEM_FIELDS).execute();
             // "root" is an alias; the parents Drive reports carry My Drive's real id.
             String target = MY_DRIVE.equals(newParentId)
@@ -318,7 +330,7 @@ public class GoogleDriveClient implements DriveClient {
             }
             return toDriveItem(update.execute());
         } catch (IOException e) {
-            throw translateWrite(e);
+            throw translateWrite(e, actAs.isPresent());
         }
     }
 
@@ -372,6 +384,22 @@ public class GoogleDriveClient implements DriveClient {
      * {@link #NOT_ACCEPTED_PREFIX} and Google's reason code. Never the URL, a token or Google's message.
      */
     static IOException translateWrite(IOException e) {
+        return translateWrite(e, false);
+    }
+
+    /**
+     * As above. {@code delegated}: the call was made as the person asking, so a 401 means Google did not accept the
+     * delegated access (the admin has to check the Drive scope) and the wording names that person, not the connected
+     * account.
+     */
+    static IOException translateWrite(IOException e, boolean delegated) {
+        if (delegated) {
+            for (Throwable t = e; t != null; t = t.getCause() == t ? null : t.getCause()) {
+                if (t instanceof HttpResponseException http && http.getStatusCode() == 401) {
+                    return new SourceAccessException(DELEGATION_DENIED_MESSAGE);
+                }
+            }
+        }
         IOException translated = translate(e);
         if (translated != e || !(e instanceof HttpResponseException http)) {
             return translated;
@@ -383,10 +411,10 @@ public class GoogleDriveClient implements DriveClient {
             return new SourceAccessException(WRITE_SCOPE_MESSAGE);
         }
         if (status == 403 && reasons.contains("insufficientFilePermissions")) {
-            return new IOException(NO_PERMISSION_MESSAGE);
+            return new IOException(delegated ? NO_PERMISSION_AS_USER_MESSAGE : NO_PERMISSION_MESSAGE);
         }
         if (status == 404) {
-            return new IOException(NOT_FOUND_MESSAGE);
+            return new IOException(delegated ? NOT_FOUND_AS_USER_MESSAGE : NOT_FOUND_MESSAGE);
         }
         String reason = reasons.isEmpty() ? "HTTP " + status : reasons.get(0);
         return new IOException(NOT_ACCEPTED_PREFIX + reason);
@@ -434,6 +462,25 @@ public class GoogleDriveClient implements DriveClient {
                 reasons.add(code);
             }
         }
+    }
+
+    /** The client for a write: as the person asking when {@code actAs} is given, else the connected account. */
+    private Drive writer(long tenantId, Optional<String> actAs) throws IOException {
+        if (actAs.isEmpty()) {
+            return drive(tenantId);
+        }
+        String subject = actAs.get();
+        HttpRequestInitializer asUser = request -> {
+            request.getHeaders().setAuthorization("Bearer " + delegation.token(tenantId, subject));
+            request.setConnectTimeout(CONNECT_TIMEOUT_MS);
+            request.setReadTimeout(READ_TIMEOUT_MS);
+        };
+        Drive.Builder builder = new Drive.Builder(new NetHttpTransport(), GsonFactory.getDefaultInstance(), asUser)
+                .setApplicationName("tools0");
+        if (driveRootUrl != null) {
+            builder.setRootUrl(driveRootUrl);
+        }
+        return builder.build();
     }
 
     /** The API client for the tenant's current stored grant. */

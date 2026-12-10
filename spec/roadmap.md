@@ -86,6 +86,21 @@ root.
   (the operator's key is shared), billing and plans, org-wide Enterprise Grid installs, a super-admin console
   (limits are set in SQL).
 
+## Phase 9 — Acting as the requesting person (SMA-185)
+
+- **Goal.** Drive writes (C13) run as the person asking through Google Workspace domain-wide delegation, and any
+  tenant with Google Workspace onboards itself from the Sources page with tools0's own service account. Capability
+  C14. Existing tenants keep working unchanged: delegation only applies after *Check access* passes.
+- **Built.** `DriveDelegation`, `WorkspaceAccess`, `WorkspacePanel`/`WorkspaceController`, key resolution in
+  `GmailConnection`, `actAs` on the `DriveClient` write methods, the identity passed from `/mcp` to `DriveActions`,
+  `TOOLS0_GOOGLE_DELEGATION_KEY` in `.env.example`, README and `deploy/deploy.sh`.
+- **Operator step.** Create the delegation service account and key, store it as Secret Manager
+  `tools0-google-delegation-key`, deploy. **Each tenant's admin:** Admin console > Security > API controls >
+  Domain-wide delegation, add tools0's client ID with the three scopes shown on the Sources page, then *Check access*.
+- **Verify by hand.** Sources page > Google Workspace access shows the client ID and scopes; after authorising,
+  *Check access* shows three OK rows and the domains; as an editor, `drive_copy_file` of a file shared only with you
+  copies it and you own the copy.
+
 ## Phase 8 — Drive document writes (SMA-180)
 
 - **Goal.** Zer0 can create a Google Doc, Sheet, Slides file or folder, copy (clone) a file and move a file to

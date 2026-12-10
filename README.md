@@ -256,6 +256,25 @@ Sources page shows a note that emails cannot be read. For each private channel, 
 `/invite @tools0` in it; the Sources page shows "invite @tools0 to #name" while tools0 is not in
 it.
 
+### Google Workspace access (optional, recommended)
+
+With this, tools0 acts **as the person asking** instead of as one connected account: a Drive file shared only with
+them can be copied, and what they create is theirs. Gmail can also be read without each company making a key.
+
+**Operator, once per deployment.** In Google Cloud make a service account (no roles) and create a JSON key; enable the
+**Drive API**, **Gmail API** and **Admin SDK API** in its project. Put the whole key file in
+`TOOLS0_GOOGLE_DELEGATION_KEY` (hosted: Secret Manager secret `tools0-google-delegation-key`, which `deploy/deploy.sh`
+attaches when it has an enabled version). Companies never see or make this key.
+
+**Each company's Google Workspace admin, on the Sources page** (section *Google Workspace access*): open
+*Admin console → Security → API controls → Domain-wide delegation → Add new*, paste the **client ID** shown on the page
+and these scopes (the page shows them ready to copy):
+`https://www.googleapis.com/auth/drive,https://www.googleapis.com/auth/gmail.readonly,https://www.googleapis.com/auth/admin.directory.user.readonly`.
+Then type your administrator email (same domain as the email you sign in to tools0 with) and press **Check access**:
+tools0 tests each scope and shows OK or *not authorised* per scope, and records your Workspace domains. tools0 only
+ever acts as people on those domains. A company that prefers its own service account can still paste a key under
+Gmail; if it does, that key is used instead of tools0's.
+
 ### Gmail (optional)
 
 tools0 can answer from your email, **with every mailbox private to its owner**. A Google Workspace

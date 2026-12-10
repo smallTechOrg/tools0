@@ -87,12 +87,13 @@ public class SourcesController {
     private final ToolPanels toolPanels;
     private final SlackHistoryPanel slackHistory;
     private final GmailPanel gmail;
+    private final WorkspacePanel workspace;
     private final FigmaPanel figma;
 
     public SourcesController(Tools0Properties props, TenantService tenants, DriveConnection connection,
                              DriveClient drive, DriveConnector connector, GoogleOAuth oauth, FolderCounts counts,
                              SyncService syncService, SyncRunRepository runs, DocumentStore documents,
-                             ToolPanels toolPanels, SlackHistoryPanel slackHistory, GmailPanel gmail, FigmaPanel figma,
+                             ToolPanels toolPanels, SlackHistoryPanel slackHistory, GmailPanel gmail, WorkspacePanel workspace, FigmaPanel figma,
                              SyncNow syncNow) {
         this.props = props;
         this.tenants = tenants;
@@ -108,6 +109,7 @@ public class SourcesController {
         this.toolPanels = toolPanels;
         this.slackHistory = slackHistory;
         this.gmail = gmail;
+        this.workspace = workspace;
         this.figma = figma;
     }
 
@@ -119,6 +121,7 @@ public class SourcesController {
         toolPanels.addTo(model, tenantId, confirm);
         slackHistory.addTo(model, tenantId);
         gmail.addTo(model, tenantId, confirm);
+        workspace.addTo(model, tenantId);
         figma.addTo(model, tenantId, confirm);
         model.addAttribute("csrf", AdminGuard.csrfToken(request.getSession()));
         model.addAttribute("tenantName", tenants.name(admin.tenantId()));

@@ -47,6 +47,8 @@ public class HttpGmailClient implements GmailClient {
     public static final String GMAIL_BASE = "https://gmail.googleapis.com";
     public static final String ADMIN_BASE = "https://admin.googleapis.com";
     public static final String GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
+    /** Full Drive access, used only to act as a person for Drive writes (SMA-185). */
+    public static final String DRIVE_SCOPE = "https://www.googleapis.com/auth/drive";
     public static final String DIRECTORY_SCOPE = "https://www.googleapis.com/auth/admin.directory.user.readonly";
 
     public static final String KEY_REJECTED =

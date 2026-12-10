@@ -89,6 +89,10 @@ Annotations: the read tools (`ask_docs`, `search_docs`, `read_document`, `linear
   to finish and then reports `sync_started`. A read-only Drive grant answers "Google Drive is connected read-only.
   An admin must reconnect Google on the Sources page to enable Drive writes."
 
+- **Acting as the person** (C14). The three Drive write tools run as the caller's email from the verified Zer0
+  identity when the tenant has set up Workspace delegation and the email is on its verified domain; otherwise as the
+  connected Google account. Results are the same either way.
+
 ## Not offered over MCP
 
 - Editing the content of an existing file, issue or card; renaming; deleting or trashing anything; changing

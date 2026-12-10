@@ -106,6 +106,17 @@ class GoogleTokenSourceTest {
     }
 
     @Test
+    void anUnauthorisedDriveScopeNamesTheScopeToAddInTheAdminConsole() {
+        status = 400;
+        reply = "{\"error\":\"unauthorized_client\",\"error_description\":\"Client is unauthorized to retrieve access tokens using this method, or client not authorized for any of the scopes requested.\"}";
+
+        assertThatThrownBy(() -> source().token(key, "ana@example.com", HttpGmailClient.DRIVE_SCOPE))
+                .isExactlyInstanceOf(SourceAccessException.class)
+                .hasMessageContaining("https://www.googleapis.com/auth/drive")
+                .hasMessageContaining("Domain-wide delegation").hasMessageContaining("ana@example.com");
+    }
+
+    @Test
     void anUnknownOrSuspendedPersonIsNamedAndABadKeyStopsTheWholeRun() {
         status = 400;
         reply = "{\"error\":\"invalid_grant\",\"error_description\":\"Invalid email or User ID\"}";

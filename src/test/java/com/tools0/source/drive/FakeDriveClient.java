@@ -46,6 +46,17 @@ public class FakeDriveClient implements DriveClient {
     /** The text each created Doc started with, by its new id. */
     public final Map<String, DriveClient.DocText> docTexts = new LinkedHashMap<>();
 
+    /** Who each write acted as: the delegated email, or "oauth" for the connected account. */
+    public final List<String> actors = new ArrayList<>();
+    /** When set, a write made as a person is refused with this message (delegation not approved). */
+    public volatile DelegationRefusal delegationRefusal;
+    /** Files visible only to these actors (an email, or "oauth"): anyone else gets "not found". */
+    public final Map<String, Set<String>> sharedOnlyWith = new HashMap<>();
+    /** The owner of each file a write created: the delegated email, or "oauth". */
+    public final Map<String, String> owners = new LinkedHashMap<>();
+
+    public record DelegationRefusal(String message) {}
+
     private final Map<String, String> fileParent = new HashMap<>();
     private final Map<String, Folder> folders = new LinkedHashMap<>();
     private final Map<String, String> folderParent = new HashMap<>();
@@ -72,6 +83,10 @@ public class FakeDriveClient implements DriveClient {
         holdListing = null;
         readOnlyGrant = false;
         writes.clear();
+        actors.clear();
+        sharedOnlyWith.clear();
+        owners.clear();
+        delegationRefusal = null;
         docTexts.clear();
         nextId = 0;
         folder(MAIN, "Main", MY_DRIVE);
@@ -180,7 +195,7 @@ public class FakeDriveClient implements DriveClient {
 
     @Override
     public DriveItem createFile(long tenantId, String name, String mimeType, Optional<String> parentId,
-                                Optional<DocText> docText) throws IOException {
+                                Optional<DocText> docText, Optional<String> actAs) throws IOException {
         if (!Set.of(DriveText.GOOGLE_DOC, DriveText.GOOGLE_SHEET, DriveText.GOOGLE_SLIDES, DriveText.FOLDER)
                 .contains(mimeType)) {
             throw new IllegalArgumentException("Cannot create a file of type " + mimeType);
@@ -188,7 +203,7 @@ public class FakeDriveClient implements DriveClient {
         if (docText.isPresent() && !DriveText.GOOGLE_DOC.equals(mimeType)) {
             throw new IllegalArgumentException("Only a Google Doc can start with text");
         }
-        writeCalled();
+        writeCalled(actAs);
         String parent = parentId.orElse(MY_DRIVE);
         requireFolder(parent);
         String id = newId();
@@ -198,19 +213,21 @@ public class FakeDriveClient implements DriveClient {
             putIn(parent, id, name, mimeType, Instant.now(), docText.map(DocText::text).orElse(""));
         }
         docText.ifPresent(text -> docTexts.put(id, text));
+        owners.put(id, actAs.orElse("oauth"));
         writes.add("create:" + mimeType + ":" + name);
         return new DriveItem(id, name, mimeType, link(id), List.of(parent));
     }
 
     @Override
-    public DriveItem copyFile(long tenantId, String fileId, Optional<String> newName, Optional<String> parentId)
-            throws IOException {
-        writeCalled();
+    public DriveItem copyFile(long tenantId, String fileId, Optional<String> newName, Optional<String> parentId,
+                              Optional<String> actAs) throws IOException {
+        writeCalled(actAs);
         if (folders.containsKey(fileId)) {
             throw new IOException(GoogleDriveClient.NOT_ACCEPTED_PREFIX + "fileNotCopyable");
         }
         DriveFile original = files.get(fileId);
-        if (original == null) {
+        Set<String> only = sharedOnlyWith.get(fileId);
+        if (original == null || only != null && !only.contains(actAs.orElse("oauth"))) {
             throw new IOException(GoogleDriveClient.NOT_FOUND_MESSAGE);
         }
         if (parentId.isPresent()) {
@@ -220,13 +237,15 @@ public class FakeDriveClient implements DriveClient {
         String id = newId();
         String name = newName.orElse("Copy of " + original.name());
         putIn(parent, id, name, original.mimeType(), Instant.now(), contents.get(fileId), original.size());
+        owners.put(id, actAs.orElse("oauth"));
         writes.add("copy:" + fileId);
         return new DriveItem(id, name, original.mimeType(), link(id), List.of(parent));
     }
 
     @Override
-    public DriveItem moveFile(long tenantId, String fileId, String newParentId) throws IOException {
-        writeCalled();
+    public DriveItem moveFile(long tenantId, String fileId, String newParentId, Optional<String> actAs)
+            throws IOException {
+        writeCalled(actAs);
         requireFolder(newParentId);
         DriveItem moved;
         if (files.containsKey(fileId)) {
@@ -244,8 +263,13 @@ public class FakeDriveClient implements DriveClient {
         return moved;
     }
 
-    private void writeCalled() throws IOException {
+    private void writeCalled(Optional<String> actAs) throws IOException {
         called();
+        actors.add(actAs.orElse("oauth"));
+        DelegationRefusal refusal = delegationRefusal;
+        if (actAs.isPresent() && refusal != null) {
+            throw new SourceAccessException(refusal.message());
+        }
         if (readOnlyGrant) {
             throw new SourceAccessException(GoogleDriveClient.WRITE_SCOPE_MESSAGE);
         }

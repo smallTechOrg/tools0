@@ -48,7 +48,7 @@ public class GoogleTokenSource implements TokenSource {
                     : token.getExpirationTime().toInstant();
             return new Token(token.getTokenValue(), expires);
         } catch (IOException | RuntimeException e) {
-            throw refused(subject, e);
+            throw refused(subject, scope, e);
         }
     }
 
@@ -64,8 +64,20 @@ public class GoogleTokenSource implements TokenSource {
         return (ServiceAccountCredentials) credentials.createScoped(List.of(scope)).createDelegated(subject);
     }
 
+    /** The message when the admin has not approved the Drive scope for tools0's service account. */
+    public static String driveDelegation(String email) {
+        return "Google Drive access as " + email + " isn't authorised yet. In the Google Admin console, open "
+                + "Security > API controls > Domain-wide delegation and add " + HttpGmailClient.DRIVE_SCOPE
+                + " to tools0's service account client.";
+    }
+
     /** Turns a failed token request into the message an admin can act on. */
     static IOException refused(String subject, Exception e) {
+        return refused(subject, HttpGmailClient.GMAIL_SCOPE, e);
+    }
+
+    /** As above; a refusal of a Drive token names the Drive scope the admin has to add. */
+    static IOException refused(String subject, String scope, Exception e) {
         StringBuilder text = new StringBuilder();
         for (Throwable t = e; t != null && text.length() < 4000; t = t.getCause() == t ? null : t.getCause()) {
             text.append(' ').append(t.getMessage());
@@ -75,7 +87,8 @@ public class GoogleTokenSource implements TokenSource {
         }
         String all = text.toString().toLowerCase(Locale.ROOT);
         if (all.contains("unauthorized_client")) {
-            return new SourceAccessException(HttpGmailClient.delegation(subject));
+            return new SourceAccessException(HttpGmailClient.DRIVE_SCOPE.equals(scope)
+                    ? driveDelegation(subject) : HttpGmailClient.delegation(subject));
         }
         if (all.contains("invalid_grant")) {
             if (all.contains("invalid jwt") || all.contains("signature") || all.contains("iat") && all.contains("exp")) {

@@ -31,7 +31,7 @@ class GoogleDriveClientTest extends IntegrationTest {
 
     private GoogleDriveClient client(Tools0Properties props, String key) {
         TokenCipher cipher = new TokenCipher(key);
-        return new GoogleDriveClient(props, new DriveConnection(props, cipher, sources, credentials, store), cipher);
+        return new GoogleDriveClient(props, new DriveConnection(props, cipher, sources, credentials, store), cipher, null);
     }
 
     private DriveConnection connection() {

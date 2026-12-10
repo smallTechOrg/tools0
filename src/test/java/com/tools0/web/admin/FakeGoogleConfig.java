@@ -1,6 +1,7 @@
 package com.tools0.web.admin;
 
 import com.tools0.source.drive.FakeDriveClient;
+import com.tools0.source.gmail.FakeTokenSource;
 import com.tools0.source.drive.FakeGoogleOAuth;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
@@ -20,5 +21,11 @@ public class FakeGoogleConfig {
     @Primary
     FakeGoogleOAuth fakeGoogleOAuth() {
         return new FakeGoogleOAuth();
+    }
+
+    @Bean
+    @Primary
+    FakeTokenSource fakeTokenSource() {
+        return new FakeTokenSource();
     }
 }

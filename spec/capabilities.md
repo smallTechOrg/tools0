@@ -450,9 +450,10 @@ Zer0 can ask tools0 to create, copy (clone) and move Google Drive files over MCP
 of an existing file, never renames one, never deletes or trashes anything and never changes sharing. Tool
 arguments and results are in spec/mcp.md; the Drive calls in spec/architecture.md.
 
-- **Who acts.** Every write runs as the Google account the admin connected on the Sources page (C2). Files tools0
-  creates or copies are owned by that account, or by the shared drive they land in. tools0 can only reach what
-  that account can reach.
+- **Who acts.** By default every write runs as the Google account the admin connected on the Sources page (C2):
+  files tools0 creates or copies are owned by that account, or by the shared drive they land in, and tools0 can
+  only reach what that account can reach. When Workspace delegation is set up (C14), a write runs as the person
+  asking instead: their verified Zer0 email, when it is on the tenant's verified Workspace domain.
 - **Who may ask.** Only a Zer0 identity with the tools0 role `editor` or `admin` (spec/zer0-identity.md). Zer0
   asks the person to confirm before it calls a write tool; tools0 runs the call as soon as it arrives.
 - **Create** (`drive_create_file`). A Google Doc, Sheet, Slides file or folder with a name, in a folder given by
@@ -532,3 +533,66 @@ arguments and results are in spec/mcp.md; the Drive calls in spec/architecture.m
 > **Assumed:** `text_format` defaults to `plain`; limits are 250 characters for a name and 200,000 for Doc text.
 > **Assumed:** when a Drive sync is already running at the time of a write, no second one is queued; the write
 > reaches the index at that run if it lists late enough, else at the next scheduled sync (within 15 minutes).
+
+## C14. Workspace delegation: act as the requesting person (SMA-185, Phase 9)
+
+Google Workspace domain-wide delegation lets tools0 act as a person of the tenant's Workspace. Any tenant with Google
+Workspace can switch it on itself from the Sources page; nobody creates a key unless they want to.
+
+- **Which service account.** tools0's own, whose JSON key is deployment configuration (`TOOLS0_GOOGLE_DELEGATION_KEY`,
+  Secret Manager `tools0-google-delegation-key`). A tenant may instead paste a service account key of its own
+  (*advanced*, the Gmail flow of C9); a tenant with its own key uses it, else tools0's. Gmail sync (C9) uses the same
+  resolution, so existing tenants with their own key are unchanged.
+- **Onboarding (Sources page, section *Google Workspace access*).** It shows the service account's client ID and the
+  exact comma-separated scope list: `https://www.googleapis.com/auth/drive`, `.../gmail.readonly`,
+  `.../admin.directory.user.readonly`. The admin pastes both in Admin console > Security > API controls >
+  Domain-wide delegation, types an administrator email and presses *Check access*. tools0 asks Google for a token as
+  that email for each scope and shows OK or "not authorised" per scope. The section also says whether Drive writes act
+  as the person (and the Drive section repeats it). With no service account at all it says what the operator must set.
+- **Verified domains.** *Check access* stores, per tenant, the Workspace domains it proved: the administrator's own
+  domain plus the domains of the people the Workspace directory lists (when the directory scope is authorised).
+  Rules: the administrator's domain must equal the domain of the email the person is signed in to tools0 with
+  (Zer0-verified); a personal Google account (gmail.com, googlemail.com) is refused and never stored; if no scope
+  works nothing is stored (earlier domains are cleared). Pressing it again replaces the domains.
+- **Only own domains, always.** tools0 acts as an email only when it is on one of that tenant's verified domains
+  (and a key is available). Anyone else, and any tenant that has not passed the check, gets the OAuth grant (Drive)
+  or is refused (Gmail mailboxes with tools0's key). One tenant's domains never apply to another tenant. With
+  tools0's key a Gmail mailbox outside the tenant's verified domains cannot be chosen, and one that is there anyway
+  is skipped at sync with a note.
+- **Drive writes as the person.** `drive_create_file`, `drive_copy_file`, `drive_move_file` (C13) call Drive with a
+  token for `drive` scope, subject = the caller's `email` from the verified Zer0 identity (the identity is passed
+  from `/mcp` to the tool). A file shared with the caller but not the connected account can be copied; copies and new
+  files are owned by the caller. The OAuth grant is not needed when delegation applies; the index sync still uses it
+  (no grant: `index` is `not_indexed`). Background sync keeps its current credential.
+- **Errors.** Scope not authorised for `drive`: "Google Drive access as <email> isn't authorised yet. In the Google
+  Admin console, open Security > API controls > Domain-wide delegation and add
+  https://www.googleapis.com/auth/drive to tools0's service account client." Google rejecting the delegated call
+  (401): "Google did not accept tools0's delegated Drive access. Check that ... is added ...". Refusals when acting
+  as the person say "you" ("Google Drive has no file or folder with that id, or you cannot see it.", "You are not
+  allowed to change that file or folder."). Tokens, keys and Google's error bodies are never shown or logged.
+
+**Acceptance criteria** (tests in `./mvnw -q verify`, fake Drive and fake token endpoint):
+
+- [ ] With delegation set up, the three Drive write tools act as the caller's email; a file shared only with the
+      caller can be copied, and the copy and new files are owned by the caller.
+- [ ] Without delegation, or for a caller outside the tenant's verified domains, or a tenant with a key but no
+      verified domain, the tools act as the OAuth grant and no token is requested.
+- [ ] Delegation without any Drive grant works; with neither, the not-connected message.
+- [ ] An unapproved `drive` scope gives the message naming the scope to add.
+- [ ] The Sources page shows tools0's client ID, the exact comma-separated scope list and the administrator email
+      field; *Check access* shows OK or not authorised per scope and stores the verified domains; the Drive section
+      says whether delegation is active.
+- [ ] *Check access* refuses an administrator on another domain than the signed-in person, a personal account and a
+      malformed email, without calling Google.
+- [ ] Tenant A's configuration can never act as a tenant B email (Drive), and a Gmail mailbox of tenant B's domain
+      cannot be chosen or synced by tenant A.
+- [ ] A tenant's own pasted key wins over tools0's; with tools0's key, Gmail sync works for mailboxes on verified
+      domains.
+- [ ] No key, token or Google error body appears on any page, message or log.
+
+> **Assumed:** only the administrator's domain and the directory's user domains are claimed, because Google offers no
+> scope-free way to list a customer's domains; the same-domain rule on the signed-in person prevents claiming another
+> company's domain, and Google refuses tokens for domains whose admin has not authorised the client.
+> **Assumed:** delegation needs a passed *Check access* even for tenants with their own key; until then Drive keeps
+> using the OAuth grant, so nothing changes silently for existing tenants.
+

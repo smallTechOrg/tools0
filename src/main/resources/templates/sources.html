@@ -15,7 +15,7 @@
   <p class="sub">Where tools0 reads <span th:text="${tenantName}">tenant</span>'s documents from ·
     <a href="/">Back to status</a></p>
 
-  <p class="sub" style="margin-top:8px">Jump to: <a href="#drive">Google Drive</a> · <a href="#linear">Linear</a> ·
+  <p class="sub" style="margin-top:8px">Jump to: <a href="#workspace">Workspace access</a> · <a href="#drive">Google Drive</a> · <a href="#linear">Linear</a> ·
     <a href="#trello">Trello</a> · <a href="#grain">Grain</a> · <a href="#figma">Figma</a> · <a href="#slack">Slack history</a> · <a href="#gmail">Gmail</a></p>
 
   <div class="card msg notice" th:if="${notice != null}" th:text="${notice}">notice</div>
@@ -31,7 +31,11 @@
     </table>
   </div>
 
+  <th:block th:replace="~{admin/workspace :: workspace(${workspace})}"></th:block>
+
   <h2 id="drive">Google Drive</h2>
+  <p class="sub" id="drive-delegation"
+     th:text="${driveDelegationActive} ? 'Drive changes through Zer0 are made as the person asking (Workspace delegation is active).' : 'Drive changes through Zer0 are made as the connected account. Set up Google Workspace access above to act as the person asking.'">delegation</p>
 
   <!-- Setup incomplete -->
   <div class="card pad" th:if="${state == 'setup'}" id="setup-incomplete">
