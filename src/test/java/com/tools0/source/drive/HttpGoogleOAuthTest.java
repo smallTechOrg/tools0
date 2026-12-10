@@ -61,7 +61,7 @@ class HttpGoogleOAuthTest {
     }
 
     @Test
-    void authorizationUrlAsksForOfflineReadOnlyDriveAccessWithConsent() {
+    void authorizationUrlAsksForOfflineFullDriveAccessWithConsent() {
         URI url = URI.create(oauth.authorizationUrl("state/+ 123"));
 
         assertThat(url.getScheme() + "://" + url.getHost() + url.getPath())
@@ -73,7 +73,8 @@ class HttpGoogleOAuthTest {
         assertThat(params.get("redirect_uri")).isEqualTo(REDIRECT);
         assertThat(params.get("response_type")).isEqualTo("code");
         assertThat(params.get("scope").split(" "))
-                .containsExactlyInAnyOrder("https://www.googleapis.com/auth/drive.readonly", "openid", "email");
+                .containsExactlyInAnyOrder("https://www.googleapis.com/auth/drive", "openid", "email");
+        assertThat(params.get("scope")).doesNotContain("drive.readonly");
         assertThat(params.get("access_type")).isEqualTo("offline");
         assertThat(params.get("prompt")).isEqualTo("consent");
         assertThat(params.get("include_granted_scopes")).isEqualTo("true");
@@ -85,7 +86,7 @@ class HttpGoogleOAuthTest {
     void exchangePostsTheCodeAsAFormAndReadsTheGrantWithTheEmailFromTheIdToken() throws IOException {
         tokenBody = """
                 {"access_token": "at-1", "expires_in": 3599, "refresh_token": "rt-1", "token_type": "Bearer",
-                 "scope": "openid https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/userinfo.email",
+                 "scope": "openid https://www.googleapis.com/auth/drive https://www.googleapis.com/auth/userinfo.email",
                  "id_token": "%s"}
                 """.formatted(idToken("{\"sub\":\"1\",\"email\":\"asha@example.com\",\"email_verified\":true}"));
 
@@ -94,6 +95,7 @@ class HttpGoogleOAuthTest {
         assertThat(grant.refreshToken()).isEqualTo("rt-1");
         assertThat(grant.accountEmail()).isEqualTo("asha@example.com");
         assertThat(grant.canReadDrive()).isTrue();
+        assertThat(grant.canWriteDrive()).isTrue();
         assertThat(grant.toString()).doesNotContain("rt-1");
         assertThat(tokenContentType).isEqualTo("application/x-www-form-urlencoded");
         assertThat(form(tokenRequestBody)).isEqualTo(Map.of(
@@ -127,6 +129,7 @@ class HttpGoogleOAuthTest {
         assertThat(grant.refreshToken()).isNull();
         assertThat(grant.accountEmail()).isNull();
         assertThat(grant.canReadDrive()).isFalse();
+        assertThat(grant.canWriteDrive()).isFalse();
     }
 
     @Test
@@ -142,9 +145,27 @@ class HttpGoogleOAuthTest {
     @Test
     void canReadDriveLooksForTheExactScope() {
         assertThat(new GoogleOAuth.Grant("rt", "a@b.c", GoogleOAuth.DRIVE_READONLY_SCOPE).canReadDrive()).isTrue();
+        assertThat(new GoogleOAuth.Grant("rt", "a@b.c", GoogleOAuth.DRIVE_SCOPE).canReadDrive()).isTrue();
+        assertThat(new GoogleOAuth.Grant("rt", "a@b.c", "openid " + GoogleOAuth.DRIVE_SCOPE + " email")
+                .canReadDrive()).isTrue();
+        assertThat(new GoogleOAuth.Grant("rt", "a@b.c", "https://www.googleapis.com/auth/drive.file")
+                .canReadDrive()).isFalse();
         assertThat(new GoogleOAuth.Grant("rt", "a@b.c", "https://www.googleapis.com/auth/drive.readonly.other")
                 .canReadDrive()).isFalse();
         assertThat(new GoogleOAuth.Grant("rt", "a@b.c", null).canReadDrive()).isFalse();
+    }
+
+    @Test
+    void onlyTheFullDriveScopeCanWrite() {
+        assertThat(new GoogleOAuth.Grant("rt", "a@b.c", GoogleOAuth.DRIVE_SCOPE).canWriteDrive()).isTrue();
+        assertThat(new GoogleOAuth.Grant("rt", "a@b.c",
+                GoogleOAuth.DRIVE_READONLY_SCOPE + " " + GoogleOAuth.DRIVE_SCOPE).canWriteDrive()).isTrue();
+        // A tenant connected before SMA-180 holds only the read-only scope.
+        assertThat(new GoogleOAuth.Grant("rt", "a@b.c", "openid " + GoogleOAuth.DRIVE_READONLY_SCOPE + " email")
+                .canWriteDrive()).isFalse();
+        assertThat(new GoogleOAuth.Grant("rt", "a@b.c", "https://www.googleapis.com/auth/drive.file")
+                .canWriteDrive()).isFalse();
+        assertThat(new GoogleOAuth.Grant("rt", "a@b.c", null).canWriteDrive()).isFalse();
     }
 
     private static String idToken(String payloadJson) {

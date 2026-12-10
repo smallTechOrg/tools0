@@ -5,6 +5,7 @@ import com.tools0.crypto.TokenCipher;
 import com.tools0.source.Folder;
 import com.tools0.source.SourceAccessException;
 import com.tools0.source.SourceCredential;
+import com.google.api.client.http.ByteArrayContent;
 import com.google.api.client.http.HttpRequestInitializer;
 import com.google.api.client.http.HttpResponseException;
 import com.google.api.client.http.javanet.NetHttpTransport;
@@ -16,9 +17,13 @@ import com.google.api.services.drive.model.FileList;
 import com.google.api.services.drive.model.User;
 import com.google.auth.http.HttpCredentialsAdapter;
 import com.google.auth.oauth2.UserCredentials;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -35,7 +40,8 @@ import org.springframework.stereotype.Component;
 
 /**
  * Google Drive over the v3 API, signed in as the admin who connected Drive (their stored
- * refresh token, read-only scope). The API client is built on first use and rebuilt when
+ * refresh token; scope {@code drive}, or {@code drive.readonly} for tenants connected before
+ * SMA-180, whose write calls then fail with {@link #WRITE_SCOPE_MESSAGE}). The API client is built on first use and rebuilt when
  * the stored grant changes, so connecting, reconnecting and disconnecting take effect
  * without a restart and nothing here can fail application startup.
  */
@@ -46,10 +52,23 @@ public class GoogleDriveClient implements DriveClient {
             "Google access was revoked or expired. Reconnect Google Drive on the Sources page.";
     public static final String NOT_CONNECTED_MESSAGE =
             "Google Drive is not connected. Connect it on the Sources page.";
+    /** A write with a read-only grant (connected before SMA-180). */
+    public static final String WRITE_SCOPE_MESSAGE = "Google Drive is connected read-only. An admin must reconnect "
+            + "Google on the Sources page to enable Drive writes.";
+    public static final String NOT_FOUND_MESSAGE =
+            "Google Drive has no file or folder with that id, or the connected account cannot see it.";
+    public static final String NO_PERMISSION_MESSAGE =
+            "The connected Google account is not allowed to change that file or folder.";
+    /** Followed by Google's reason code. */
+    public static final String NOT_ACCEPTED_PREFIX = "Google Drive did not accept the request: ";
 
     private static final String FILE_FIELDS = "nextPageToken, files(id, name, mimeType, modifiedTime, webViewLink, "
             + "size, owners(displayName, emailAddress))";
     private static final String FOLDER_FIELDS = "nextPageToken, files(id, name)";
+    /** What a write returns. */
+    private static final String ITEM_FIELDS = "id, name, mimeType, webViewLink, parents";
+    private static final Set<String> CREATABLE = Set.of(DriveText.GOOGLE_DOC, DriveText.GOOGLE_SHEET,
+            DriveText.GOOGLE_SLIDES, DriveText.FOLDER);
     private static final String IS_FOLDER = "mimeType = '" + DriveText.FOLDER + "'";
     private static final int PAGE_SIZE = 1000;
     private static final int CONNECT_TIMEOUT_MS = 20_000;
@@ -226,6 +245,87 @@ public class GoogleDriveClient implements DriveClient {
         }
     }
 
+    @Override
+    public DriveItem createFile(long tenantId, String name, String mimeType, Optional<String> parentId,
+                                Optional<DocText> docText) throws IOException {
+        if (!CREATABLE.contains(mimeType)) {
+            throw new IllegalArgumentException("Cannot create a file of type " + mimeType);
+        }
+        if (docText.isPresent()) {
+            if (!DriveText.GOOGLE_DOC.equals(mimeType)) {
+                throw new IllegalArgumentException("Only a Google Doc can start with text");
+            }
+            String mediaType = docText.get().mediaType();
+            if (!PLAIN_TEXT.equals(mediaType) && !MARKDOWN.equals(mediaType)) {
+                throw new IllegalArgumentException("Doc text must be " + PLAIN_TEXT + " or " + MARKDOWN);
+            }
+        }
+        File metadata = new File().setName(name).setMimeType(mimeType);
+        parentId.ifPresent(id -> metadata.setParents(List.of(id)));
+        try {
+            Drive drive = drive(tenantId);
+            Drive.Files.Create create;
+            if (docText.isPresent()) {
+                byte[] text = docText.get().text().getBytes(StandardCharsets.UTF_8);
+                create = drive.files().create(metadata, new ByteArrayContent(docText.get().mediaType(), text));
+                // One multipart request (metadata and text), not a resumable upload session.
+                create.getMediaHttpUploader().setDirectUploadEnabled(true);
+            } else {
+                create = drive.files().create(metadata);
+            }
+            return toDriveItem(create.setSupportsAllDrives(true).setFields(ITEM_FIELDS).execute());
+        } catch (IOException e) {
+            throw translateWrite(e);
+        }
+    }
+
+    @Override
+    public DriveItem copyFile(long tenantId, String fileId, Optional<String> newName, Optional<String> parentId)
+            throws IOException {
+        File metadata = new File();
+        newName.ifPresent(metadata::setName);
+        parentId.ifPresent(id -> metadata.setParents(List.of(id)));
+        try {
+            return toDriveItem(drive(tenantId).files().copy(fileId, metadata)
+                    .setSupportsAllDrives(true)
+                    .setFields(ITEM_FIELDS)
+                    .execute());
+        } catch (IOException e) {
+            throw translateWrite(e);
+        }
+    }
+
+    @Override
+    public DriveItem moveFile(long tenantId, String fileId, String newParentId) throws IOException {
+        try {
+            Drive drive = drive(tenantId);
+            File current = drive.files().get(fileId).setSupportsAllDrives(true).setFields(ITEM_FIELDS).execute();
+            // "root" is an alias; the parents Drive reports carry My Drive's real id.
+            String target = MY_DRIVE.equals(newParentId)
+                    ? drive.files().get(MY_DRIVE).setSupportsAllDrives(true).setFields("id").execute().getId()
+                    : newParentId;
+            List<String> parents = current.getParents() == null ? List.of() : current.getParents();
+            List<String> leave = parents.stream().filter(p -> !p.equals(target)).toList();
+            if (leave.isEmpty() && parents.contains(target)) {
+                return toDriveItem(current);
+            }
+            Drive.Files.Update update = drive.files().update(fileId, new File())
+                    .setAddParents(target)
+                    .setSupportsAllDrives(true)
+                    .setFields(ITEM_FIELDS);
+            if (!leave.isEmpty()) {
+                update.setRemoveParents(String.join(",", leave));
+            }
+            return toDriveItem(update.execute());
+        } catch (IOException e) {
+            throw translateWrite(e);
+        }
+    }
+
+    private static DriveItem toDriveItem(File f) {
+        return new DriveItem(f.getId(), f.getName(), f.getMimeType(), f.getWebViewLink(), f.getParents());
+    }
+
     private static String inParent(String folderId) {
         return "'" + folderId.replace("\\", "\\\\").replace("'", "\\'") + "' in parents";
     }
@@ -263,6 +363,77 @@ public class GoogleDriveClient implements DriveClient {
             }
         }
         return e;
+    }
+
+    /**
+     * {@link #translate}, then Drive's refusals of a write as plain messages: an insufficient-scope 403 (a
+     * read-only grant) becomes {@link #WRITE_SCOPE_MESSAGE}, a 403 {@code insufficientFilePermissions}
+     * {@link #NO_PERMISSION_MESSAGE}, a 404 {@link #NOT_FOUND_MESSAGE}, any other HTTP error
+     * {@link #NOT_ACCEPTED_PREFIX} and Google's reason code. Never the URL, a token or Google's message.
+     */
+    static IOException translateWrite(IOException e) {
+        IOException translated = translate(e);
+        if (translated != e || !(e instanceof HttpResponseException http)) {
+            return translated;
+        }
+        int status = http.getStatusCode();
+        List<String> reasons = reasons(http.getContent());
+        if (status == 403 && (reasons.contains("insufficientPermissions")
+                || reasons.contains("ACCESS_TOKEN_SCOPE_INSUFFICIENT"))) {
+            return new SourceAccessException(WRITE_SCOPE_MESSAGE);
+        }
+        if (status == 403 && reasons.contains("insufficientFilePermissions")) {
+            return new IOException(NO_PERMISSION_MESSAGE);
+        }
+        if (status == 404) {
+            return new IOException(NOT_FOUND_MESSAGE);
+        }
+        String reason = reasons.isEmpty() ? "HTTP " + status : reasons.get(0);
+        return new IOException(NOT_ACCEPTED_PREFIX + reason);
+    }
+
+    /**
+     * Google's reason codes in an error body (whole, or only its {@code error} object), sanitised:
+     * {@code error.errors[].reason}, then
+     * {@code error.details[].reason}, then {@code error.status}. Empty when there are none.
+     */
+    private static List<String> reasons(String body) {
+        List<String> reasons = new ArrayList<>();
+        JsonObject error;
+        try {
+            JsonElement parsed = JsonParser.parseString(body == null ? "" : body);
+            if (!parsed.isJsonObject()) {
+                return reasons;
+            }
+            error = parsed.getAsJsonObject();
+            // Google's library keeps only the inner error object as the exception's content.
+            if (error.has("error") && error.get("error").isJsonObject()) {
+                error = error.getAsJsonObject("error");
+            }
+        } catch (RuntimeException ex) {
+            return reasons;
+        }
+        for (String list : List.of("errors", "details")) {
+            JsonElement items = error.get(list);
+            if (items != null && items.isJsonArray()) {
+                for (JsonElement item : items.getAsJsonArray()) {
+                    if (item.isJsonObject()) {
+                        addReason(reasons, item.getAsJsonObject().get("reason"));
+                    }
+                }
+            }
+        }
+        addReason(reasons, error.get("status"));
+        return reasons;
+    }
+
+    private static void addReason(List<String> reasons, JsonElement value) {
+        if (value != null && value.isJsonPrimitive()) {
+            String code = value.getAsString().replaceAll("[^A-Za-z0-9_]", "");
+            if (!code.isEmpty() && !reasons.contains(code)) {
+                reasons.add(code);
+            }
+        }
     }
 
     /** The API client for the tenant's current stored grant. */

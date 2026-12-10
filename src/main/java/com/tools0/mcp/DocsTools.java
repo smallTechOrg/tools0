@@ -69,11 +69,13 @@ public class DocsTools {
     private final BudgetService budget;
     private final TenantService tenants;
     private final ToolActions actions;
+    private final DriveActions driveActions;
     private final com.tools0.stale.StaleDocs staleDocs;
 
     public DocsTools(Agent agent, KnowledgeSearch knowledge, ConversationRepository conversations,
             InteractionRepository interactions, FeedbackRepository feedback, CorrectionRepository corrections,
-            BudgetService budget, TenantService tenants, ToolActions actions, com.tools0.stale.StaleDocs staleDocs) {
+            BudgetService budget, TenantService tenants, ToolActions actions, DriveActions driveActions,
+            com.tools0.stale.StaleDocs staleDocs) {
         this.agent = agent;
         this.knowledge = knowledge;
         this.conversations = conversations;
@@ -83,6 +85,7 @@ public class DocsTools {
         this.budget = budget;
         this.tenants = tenants;
         this.actions = actions;
+        this.driveActions = driveActions;
         this.staleDocs = staleDocs;
     }
 
@@ -91,6 +94,7 @@ public class DocsTools {
     public List<Map<String, Object>> definitions() {
         List<Map<String, Object>> all = new ArrayList<>(knowledgeDefinitions());
         all.addAll(actions.definitions());
+        all.addAll(driveActions.definitions());
         return all;
     }
 
@@ -159,6 +163,7 @@ public class DocsTools {
                 case "record_feedback" -> feedback(tenantId, args);
                 case "submit_correction" -> correction(tenantId, args);
                 default -> ToolActions.NAMES.contains(name) ? actions.call(tenantId, name, args)
+                        : DriveActions.NAMES.contains(name) ? driveActions.call(tenantId, name, args)
                         : Outcome.fail("Unknown tool: " + name);
             };
         } catch (BadArgument e) {

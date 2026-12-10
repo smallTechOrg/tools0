@@ -17,7 +17,7 @@ with links and quoted snippets, and it learns from the team's corrections.
 | Uncertainty | Ask a clarifying question, or give a flagged best guess, or say "I don't know", and suggest who to ask. |
 | Retrieval | No vector RAG, no embeddings. Agentic search: Claude drives search and read tools over a synced keyword index and reads whole documents. |
 | Proactive | Suggested follow-ups, stale-doc flags, answers to repeat questions in opted-in channels. |
-| Write access | Read-only everywhere, except creating new Linear issues and Trello cards. Never edit or delete. |
+| Write access | Read-only everywhere, except: creating new Linear issues and Trello cards, and (SMA-180) creating, copying and moving Google Drive files over MCP. Never edit or delete anything. A Drive move changes only a file's folder. |
 | Access model | Admin-selected Drive, Linear, Trello, Grain and Figma content is shared team knowledge. Private Slack channels and Gmail are restricted: an answer uses only what every member of the conversation's audience can access. |
 | Gmail | Workspace admin connects all mailboxes (domain-wide delegation). A mailbox is visible only to its owner. |
 | Corrections | 👎 flags an answer and tools0 asks what was wrong. A reply can correct it. Admin reviews corrections. A correction is cited by author when used. |

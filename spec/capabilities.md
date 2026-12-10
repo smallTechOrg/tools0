@@ -35,7 +35,8 @@ Each capability lists its behaviour and the phase that delivers it (see `roadmap
 There is no service account. An admin connects Drive from the dashboard.
 
 - **Connect with Google.** On the Sources page the admin clicks *Connect Google Drive*,
-  signs in with Google and grants read-only Drive access. tools0 stores the resulting
+  signs in with Google and grants Drive access (the full Drive scope since SMA-180, so the
+  Drive write tools of C13 work; syncing still only reads). tools0 stores the resulting
   refresh token encrypted, per tenant, and shows which Google account is connected.
 - **Choose what to index.** After connecting, the admin browses their Drive on the
   Sources page — My Drive folders, folders shared with them, and shared drives — opens
@@ -157,7 +158,7 @@ Slack thread, only after the asker confirms. It never edits or deletes anything 
   **Cancel** buttons. Only the person who asked can click; a draft older than an hour is
   expired; a double click creates exactly one item; success replaces the draft with a link,
   failure shows a plain apology and records the error on the row. Creation is the only write
-  tools0 makes (`issueCreate`, `POST /cards`).
+  tools0 makes to Linear and Trello (`issueCreate`, `POST /cards`), here and over MCP (spec/mcp.md).
 
 ## C8. Grain and Slack history (Phase 4)
 
@@ -442,3 +443,92 @@ otherwise changes anything in Figma.
 - **Not verified against real Figma.** Tests run the real HTTP client against a local fake Figma server built from
   the published API reference; the exact reply shapes, the 403 texts, the link format and real rate-limit
   behaviour can only be confirmed with a real token.
+
+## C13. Drive document writes (SMA-180, Phase 8)
+
+Zer0 can ask tools0 to create, copy (clone) and move Google Drive files over MCP. tools0 never edits the content
+of an existing file, never renames one, never deletes or trashes anything and never changes sharing. Tool
+arguments and results are in spec/mcp.md; the Drive calls in spec/architecture.md.
+
+- **Who acts.** Every write runs as the Google account the admin connected on the Sources page (C2). Files tools0
+  creates or copies are owned by that account, or by the shared drive they land in. tools0 can only reach what
+  that account can reach.
+- **Who may ask.** Only a Zer0 identity with the tools0 role `editor` or `admin` (spec/zer0-identity.md). Zer0
+  asks the person to confirm before it calls a write tool; tools0 runs the call as soon as it arrives.
+- **Create** (`drive_create_file`). A Google Doc, Sheet, Slides file or folder with a name, in a folder given by
+  id, else at the top of the connected account's My Drive. A Doc may start with text, plain or markdown; Drive
+  converts it into the Doc (markdown headings, lists and links become Doc formatting). Sheets, Slides and folders
+  start empty.
+- **Copy** (`drive_copy_file`). Copy, clone and duplicate are the same operation. Copies one file by id, with an
+  optional new name (else Drive's "Copy of …") and an optional target folder (else the original's folder).
+  Folders cannot be copied; Drive's refusal is passed on as a plain message.
+- **Move** (`drive_move_file`). Moves one file or folder, by id, into another folder: the file leaves all its
+  current folders and gets the new one. Nothing else about the file changes. Moving into the folder it is already
+  in is a no-op that succeeds.
+- **By id only.** Files and folders are named by their Drive id (as in a Drive link, or `root` for the top of My
+  Drive). Names are never matched. An id the account cannot see gets "Google Drive has no file or folder with that
+  id, or the connected account cannot see it."
+- **Shared drives.** Every call works in shared drives as well as My Drive.
+- **Result.** The new file (create, copy) or the moved file: its id, name, type, link (`webViewLink`) and folder
+  ids, plus what happened to the index.
+- **Index stays consistent.** After a successful write tools0 asks for a Drive sync of the tenant, exactly as the
+  Sources page's *Sync now* does. A new or copied file inside a chosen folder then becomes searchable; a file
+  moved out of every chosen folder drops out; a file moved in is added. Files outside the chosen folders are not
+  indexed (the selection rule of C2 is unchanged). When no folder is chosen, no sync is asked for. A sync that
+  cannot start never turns a successful write into an error.
+- **Reconnect once.** Tenants connected before SMA-180 hold a read-only grant. Their syncs and answers keep
+  working unchanged. Their write calls fail with "Google Drive is connected read-only. An admin must reconnect
+  Google on the Sources page to enable Drive writes." Reconnecting (C2, *Connect Google Drive* again) grants the
+  full scope and keeps the folder selection. One exception: a move into the folder that is already the file's only
+  folder sends no change to Drive, so it succeeds even on a read-only grant.
+- **Failures.** Every failure is a tool error with a plain reason, never a partial success. Drive not connected:
+  "Google Drive is not connected in tools0. An admin can connect it on tools0's Sources page." A revoked grant:
+  the C2 reconnect message. The account may see but not change the file or folder: "The connected Google account
+  is not allowed to change that file or folder." Other Drive refusals: "Google Drive did not accept the request:
+  <reason>". Setup errors are passed on as they are: "Google Drive setup is incomplete. See the Sources page." and
+  "The stored Google sign-in cannot be read with the current TOOLS0_ENCRYPTION_KEY. Reconnect Google Drive on the
+  Sources page." A network or other error that is not a Drive refusal: "Google Drive could not be reached. Try
+  again." Nothing in a message contains a token or the request URL.
+- **Logging.** Each write logs tenant, tool and the affected file id at INFO. Names and text are never logged.
+
+**Acceptance criteria** (each is a test in `./mvnw -q verify`, against the fake Drive unless noted):
+
+- [ ] `tools/list` lists `drive_create_file`, `drive_copy_file` and `drive_move_file`, each with
+      `readOnlyHint: false` and `destructiveHint: false`; `drive_copy_file`'s description contains "copy", "clone"
+      and "duplicate".
+- [ ] An editor's `drive_create_file` with `kind: doc`, a name, a folder id and markdown text returns a new id,
+      the name, a link and that folder id; Drive received a Google Doc with `text/markdown` media.
+- [ ] `drive_create_file` with `kind` `sheet`, `slides` and `folder` each creates the matching Google type.
+- [ ] `drive_create_file` with no folder id creates the file at the top of My Drive (`root`).
+- [ ] `drive_copy_file` with a new name and a folder id returns a new id different from the original, the new
+      name and the folder id; the original is unchanged.
+- [ ] `drive_copy_file` with only a file id returns a copy in the original's folder.
+- [ ] `drive_move_file` returns the file with exactly the new folder id as its parent; its id and name are unchanged.
+- [ ] After a write in a tenant with a chosen folder, a Drive sync of that tenant was asked for, and a file
+      created inside the chosen folder is found by `search_docs` once the sync has run. With no folder chosen, no
+      sync is asked for and the result says `not_indexed`.
+- [ ] Drive not connected: each write tool returns `isError: true` with the not-connected message.
+- [ ] A read-only grant: each write tool returns `isError: true` with the read-only reconnect message; reads
+      (`search_docs`, a sync) keep working.
+- [ ] Bad arguments return `isError: true` naming the field, and Drive is not called: missing `kind`, `name`,
+      `file_id` or `folder_id` (move); an unknown `kind`; `text` with a kind other than `doc`; an unknown
+      `text_format`; a name over 250 characters; text over 200,000 characters; an id with characters other than
+      letters, digits, `-` and `_`.
+- [ ] An unknown file id returns `isError: true` with the "no file or folder with that id" message.
+- [ ] A `viewer` identity calling any of the three tools is refused with "You need the editor role for tools0 to
+      do that. Ask a Zer0 admin." and Drive is not called; `editor` and `admin` are allowed.
+- [ ] The OAuth authorization URL asks for `https://www.googleapis.com/auth/drive` (not `drive.readonly`). A
+      grant with either scope can read Drive; only `drive` can write.
+- [ ] The real Drive client sends `supportsAllDrives=true` on create, copy, get and update, and maps Google's
+      insufficient-scope 403 to the read-only reconnect message (local fake Drive HTTP server).
+- [ ] Live (optional, a real test tenant): create a Doc from markdown, copy it, move the copy; Drive shows all
+      three with the expected names and folders.
+
+> **Assumed:** Drive's import conversion accepts `text/markdown` media for a new Google Doc. Tests use a fake Drive
+> server; only the live check confirms it.
+> **Assumed:** a read-only grant is recognised from Google's insufficient-scope 403 on the write call. The granted
+> scope is not stored, so there is no migration and the Sources page does not flag tenants that still need to
+> reconnect; the write tools' error and the README say it.
+> **Assumed:** `text_format` defaults to `plain`; limits are 250 characters for a name and 200,000 for Doc text.
+> **Assumed:** when a Drive sync is already running at the time of a write, no second one is queued; the write
+> reaches the index at that run if it lists late enough, else at the next scheduled sync (within 15 minutes).

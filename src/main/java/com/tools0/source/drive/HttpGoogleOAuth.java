@@ -29,7 +29,7 @@ public class HttpGoogleOAuth implements GoogleOAuth {
     static final String AUTH_URI = "https://accounts.google.com/o/oauth2/v2/auth";
     static final String TOKEN_URI = "https://oauth2.googleapis.com/token";
     static final String USERINFO_URI = "https://openidconnect.googleapis.com/v1/userinfo";
-    static final String SCOPES = DRIVE_READONLY_SCOPE + " openid email";
+    static final String SCOPES = DRIVE_SCOPE + " openid email";
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
 

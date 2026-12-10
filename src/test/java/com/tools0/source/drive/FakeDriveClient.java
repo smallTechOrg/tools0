@@ -12,13 +12,14 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 /**
  * An in-memory Drive: folders in a tree, files inside folders. Records which files were
- * fetched and how often it was called at all.
+ * fetched, which writes were accepted and how often it was called at all.
  */
 public class FakeDriveClient implements DriveClient {
 
@@ -38,11 +39,18 @@ public class FakeDriveClient implements DriveClient {
     public int calls;
     /** When set, listing files waits here until released. */
     public CountDownLatch holdListing;
+    /** The grant is read-only: the write methods throw {@link GoogleDriveClient#WRITE_SCOPE_MESSAGE}. */
+    public boolean readOnlyGrant;
+    /** One entry per accepted write: {@code create:<mimeType>:<name>}, {@code copy:<fileId>}, {@code move:<fileId>:<newParentId>}. */
+    public final List<String> writes = new ArrayList<>();
+    /** The text each created Doc started with, by its new id. */
+    public final Map<String, DriveClient.DocText> docTexts = new LinkedHashMap<>();
 
     private final Map<String, String> fileParent = new HashMap<>();
     private final Map<String, Folder> folders = new LinkedHashMap<>();
     private final Map<String, String> folderParent = new HashMap<>();
     private final Map<String, Folder> drives = new LinkedHashMap<>();
+    private int nextId;
 
     public FakeDriveClient() {
         reset();
@@ -62,6 +70,10 @@ public class FakeDriveClient implements DriveClient {
         revoked = false;
         calls = 0;
         holdListing = null;
+        readOnlyGrant = false;
+        writes.clear();
+        docTexts.clear();
+        nextId = 0;
         folder(MAIN, "Main", MY_DRIVE);
     }
 
@@ -159,6 +171,99 @@ public class FakeDriveClient implements DriveClient {
                 .filter(f -> DriveText.indexable(f.mimeType(), f.size()))
                 .count();
         return (int) Math.min(count, cap);
+    }
+
+    /** The parent of a file or folder, null when unknown. */
+    public String parentOf(String id) {
+        return fileParent.containsKey(id) ? fileParent.get(id) : folderParent.get(id);
+    }
+
+    @Override
+    public DriveItem createFile(long tenantId, String name, String mimeType, Optional<String> parentId,
+                                Optional<DocText> docText) throws IOException {
+        if (!Set.of(DriveText.GOOGLE_DOC, DriveText.GOOGLE_SHEET, DriveText.GOOGLE_SLIDES, DriveText.FOLDER)
+                .contains(mimeType)) {
+            throw new IllegalArgumentException("Cannot create a file of type " + mimeType);
+        }
+        if (docText.isPresent() && !DriveText.GOOGLE_DOC.equals(mimeType)) {
+            throw new IllegalArgumentException("Only a Google Doc can start with text");
+        }
+        writeCalled();
+        String parent = parentId.orElse(MY_DRIVE);
+        requireFolder(parent);
+        String id = newId();
+        if (DriveText.FOLDER.equals(mimeType)) {
+            folder(id, name, parent);
+        } else {
+            putIn(parent, id, name, mimeType, Instant.now(), docText.map(DocText::text).orElse(""));
+        }
+        docText.ifPresent(text -> docTexts.put(id, text));
+        writes.add("create:" + mimeType + ":" + name);
+        return new DriveItem(id, name, mimeType, link(id), List.of(parent));
+    }
+
+    @Override
+    public DriveItem copyFile(long tenantId, String fileId, Optional<String> newName, Optional<String> parentId)
+            throws IOException {
+        writeCalled();
+        if (folders.containsKey(fileId)) {
+            throw new IOException(GoogleDriveClient.NOT_ACCEPTED_PREFIX + "fileNotCopyable");
+        }
+        DriveFile original = files.get(fileId);
+        if (original == null) {
+            throw new IOException(GoogleDriveClient.NOT_FOUND_MESSAGE);
+        }
+        if (parentId.isPresent()) {
+            requireFolder(parentId.get());
+        }
+        String parent = parentId.orElse(fileParent.get(fileId));
+        String id = newId();
+        String name = newName.orElse("Copy of " + original.name());
+        putIn(parent, id, name, original.mimeType(), Instant.now(), contents.get(fileId), original.size());
+        writes.add("copy:" + fileId);
+        return new DriveItem(id, name, original.mimeType(), link(id), List.of(parent));
+    }
+
+    @Override
+    public DriveItem moveFile(long tenantId, String fileId, String newParentId) throws IOException {
+        writeCalled();
+        requireFolder(newParentId);
+        DriveItem moved;
+        if (files.containsKey(fileId)) {
+            DriveFile file = files.get(fileId);
+            fileParent.put(fileId, newParentId);
+            moved = new DriveItem(fileId, file.name(), file.mimeType(), file.webViewLink(), List.of(newParentId));
+        } else if (folders.containsKey(fileId)) {
+            folderParent.put(fileId, newParentId);
+            moved = new DriveItem(fileId, folders.get(fileId).name(), DriveText.FOLDER, link(fileId),
+                    List.of(newParentId));
+        } else {
+            throw new IOException(GoogleDriveClient.NOT_FOUND_MESSAGE);
+        }
+        writes.add("move:" + fileId + ":" + newParentId);
+        return moved;
+    }
+
+    private void writeCalled() throws IOException {
+        called();
+        if (readOnlyGrant) {
+            throw new SourceAccessException(GoogleDriveClient.WRITE_SCOPE_MESSAGE);
+        }
+    }
+
+    /** {@link #MY_DRIVE}, a known folder or a shared drive; anything else is not found. */
+    private void requireFolder(String id) throws IOException {
+        if (!MY_DRIVE.equals(id) && !folders.containsKey(id) && !drives.containsKey(id)) {
+            throw new IOException(GoogleDriveClient.NOT_FOUND_MESSAGE);
+        }
+    }
+
+    private String newId() {
+        return "new-" + ++nextId;
+    }
+
+    private static String link(String id) {
+        return "https://drive.example/" + id;
     }
 
     private void called() throws IOException {

@@ -8,7 +8,7 @@ import java.util.List;
 public class FakeGoogleOAuth implements GoogleOAuth {
 
     public static final String ALL_SCOPES = "openid https://www.googleapis.com/auth/userinfo.email "
-            + DRIVE_READONLY_SCOPE;
+            + DRIVE_SCOPE;
 
     public final List<String> exchangedCodes = new ArrayList<>();
     public Grant grant;

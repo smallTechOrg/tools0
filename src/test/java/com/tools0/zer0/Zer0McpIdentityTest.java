@@ -6,16 +6,25 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.tools0.mcp.McpTokens;
+import com.tools0.source.drive.DriveConnection;
+import com.tools0.source.drive.DriveText;
+import com.tools0.source.drive.FakeDriveClient;
 import com.tools0.tenant.Tenant;
+import com.tools0.web.admin.FakeGoogleConfig;
+import java.time.Instant;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.test.context.TestPropertySource;
 
 /**
  * Contract A: X-Zer0-Identity on /mcp tool calls, verified against the local fake Zer0. Every tool call needs it.
  */
+@Import(FakeGoogleConfig.class)
+@TestPropertySource(properties = "tools0.encryption-key=dG9vbHMwLXRlc3Qta2V5LTMyLWJ5dGVzLWxvbmchISE=")
 class Zer0McpIdentityTest extends Zer0Test {
 
     @Autowired
@@ -23,6 +32,12 @@ class Zer0McpIdentityTest extends Zer0Test {
 
     @Autowired
     Zer0Tokens zer0Tokens;
+
+    @Autowired
+    FakeDriveClient drive;
+
+    @Autowired
+    DriveConnection driveConnection;
 
     String token;
     String acmeToken;
@@ -154,9 +169,52 @@ class Zer0McpIdentityTest extends Zer0Test {
     }
 
     @Test
+    void driveWritesNeedEditorAndEditorAndAdminAreAllowed() throws Exception {
+        Map<String, String> calls = Map.of(
+                "drive_create_file", "{\"kind\":\"doc\",\"name\":\"Plan\"}",
+                "drive_copy_file", "{\"file_id\":\"abc123\"}",
+                "drive_move_file", "{\"file_id\":\"abc123\",\"folder_id\":\"root\"}");
+        for (var c : calls.entrySet()) {
+            String tool = c.getKey();
+            assertThat(McpIdentityGate.required(tool)).as(tool).isEqualTo(Zer0Tokens.Role.EDITOR);
+
+            JsonObject asViewer = call(token, identity("smalltech-in", "viewer"), tool, c.getValue());
+            assertThat(isError(asViewer)).as(tool).isTrue();
+            assertThat(text(asViewer)).as(tool)
+                    .isEqualTo("You need the editor role for tools0 to do that. Ask a Zer0 admin.");
+
+            // Editor and admin get past the identity check; Drive itself is not connected yet.
+            for (String role : new String[] {"editor", "admin"}) {
+                JsonObject allowed = call(token, identity("smalltech-in", role), tool, c.getValue());
+                assertThat(text(allowed)).as(tool + " as " + role).isEqualTo(
+                        "Google Drive is not connected in tools0. An admin can connect it on tools0's Sources page.");
+            }
+        }
+
+        // With Drive connected a viewer is still refused, and the refusal never reaches Drive.
+        driveConnection.connect(tenant.id(), "asha@example.com", "refresh-token-1");
+        drive.reset();
+        drive.put("abc123", "Plan v1", DriveText.GOOGLE_DOC, Instant.parse("2026-03-01T09:00:00Z"), "Plan");
+        for (var c : calls.entrySet()) {
+            JsonObject asViewer = call(token, identity("smalltech-in", "viewer"), c.getKey(), c.getValue());
+            assertThat(isError(asViewer)).as(c.getKey()).isTrue();
+            assertThat(text(asViewer)).as(c.getKey())
+                    .isEqualTo("You need the editor role for tools0 to do that. Ask a Zer0 admin.");
+        }
+        assertThat(drive.writes).isEmpty();
+        assertThat(drive.calls).isZero();
+
+        // The same call as an editor does write, so the empty record above means something.
+        JsonObject asEditor = call(token, identity("smalltech-in", "editor"), "drive_copy_file",
+                calls.get("drive_copy_file"));
+        assertThat(isError(asEditor)).as(asEditor.toString()).isFalse();
+        assertThat(drive.writes).containsExactly("copy:abc123");
+    }
+
+    @Test
     void withoutTheHeaderEveryToolCallIsRefused() throws Exception {
         for (String tool : new String[] {"ask_docs", "search_docs", "read_document", "record_feedback",
-                "submit_correction", "linear_create_issue"}) {
+                "submit_correction", "linear_create_issue", "drive_create_file"}) {
             JsonObject result = call(token, null, tool, SEARCH);
             assertThat(isError(result)).as(tool).isTrue();
             assertThat(text(result)).contains("no Zer0 identity").doesNotContain("Refund");
@@ -202,6 +260,7 @@ class Zer0McpIdentityTest extends Zer0Test {
         var response = mvc.perform(post("/mcp").contentType(MediaType.APPLICATION_JSON)
                 .header("Authorization", "Bearer " + token).header("X-Zer0-Identity", identity("smalltech-in"))
                 .content("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}")).andReturn().getResponse();
-        assertThat(response.getContentAsString()).contains("ask_docs", "linear_create_issue");
+        assertThat(response.getContentAsString()).contains("ask_docs", "linear_create_issue", "drive_create_file",
+                "drive_copy_file", "drive_move_file");
     }
 }
