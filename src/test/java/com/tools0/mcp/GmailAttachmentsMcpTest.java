@@ -55,7 +55,9 @@ class GmailAttachmentsMcpTest extends IntegrationTest {
     @DynamicPropertySource
     static void config(DynamicPropertyRegistry registry) {
         registry.add("tools0.zer0.issuer", () -> ZER0.issuer);
-        registry.add("tools0.google.delegation-key", TestKeys::json); // tools0's own service account
+        // tools0's own keyless service account
+        registry.add("tools0.google.delegation-service-account", () -> TestKeys.EMAIL);
+        registry.add("tools0.google.delegation-client-id", () -> TestKeys.CLIENT_ID);
     }
 
     @Autowired MockMvc mvc;
