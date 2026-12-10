@@ -74,7 +74,7 @@ all three; `submit_correction` all but `author_name`; `linear_create_issue` `tea
 `board`, `list`, `title`; `drive_create_file` `kind`, `name`; `drive_copy_file` `file_id`; `drive_move_file`
 `file_id`, `folder_id`; `open_google_file` `url`; `drive_list_folder` `folder`; `comment_google_doc` `url`, `text`;
 `linear_get_issue`, `linear_update_issue` `issue`; `linear_comment` `issue`, `body`; `trello_get_card`,
-`trello_update_card` `card`; `trello_comment` `card`, `text`. The SMA-191 tools (the ten above from `open_google_file`
+`trello_update_card` `card`; `trello_comment` `card`, `text`. The SMA-191 tools (the nine above from `open_google_file`
 on) also declare the optional `asker_slack_id` Zer0 injects, and refuse any argument they do not declare
 ("… does not take status. It takes: …"), per the agent standard.
 
