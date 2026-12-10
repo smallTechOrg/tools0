@@ -8,7 +8,7 @@ root.
 - **Goal.** A Spring Boot app that boots with no credentials, connects to Postgres, runs
   migrations and serves `/health`.
 - **Gate.** `./mvnw -q verify` then `./mvnw spring-boot:run` and
-  `curl -sf localhost:$TOOLS0_PORT/health` returns `"status":"UP"`.
+  `curl -sf localhost:$TOOLS0_PORT/health` returns `"status":"ok"`.
 
 ## Phase 1 — Drive answers in Slack
 

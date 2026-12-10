@@ -65,7 +65,7 @@ class AdminAccessTest extends IntegrationTest {
     void healthStaysOpenAndDetailedWhenNotHosted() throws Exception {
         String health = mvc.perform(anonymous("203.0.113.9", get("/health"))).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
-        assertThat(health).contains("\"status\":\"UP\"").contains("\"Google Drive\":{")
+        assertThat(health).contains("\"status\":\"ok\"").contains("\"Google Drive\":{")
                 .contains("\"state\":\"OFF\"");
     }
 

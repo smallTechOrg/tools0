@@ -13,7 +13,10 @@ every agent in the stack. Zer0 reaches tools0 over the **Model Context Protocol*
 - **Auth:** `Authorization: Bearer d0-mcp-…`. Each token belongs to one tenant, is created on the
   **Agents** admin page, is shown once, and is stored only as a SHA-256 hash. Missing or unknown token: HTTP
   401 with a JSON-RPC error. A revoked token stops working immediately. Every tool call is scoped to the token's
-  tenant; nothing in the arguments can name another tenant.
+  tenant; nothing in the arguments can name another tenant. Besides these, `TOOLS0_MCP_TOKEN` (the one MCP setting
+  every smallTech agent has, zer0 `spec/agent-standard.md` section 3) is accepted, compared in constant time, and acts
+  for the configured tenant (`TOOLS0_TENANT_SLUG`, default `smalltech`). In production it comes from Secret Manager
+  secret `tools0-mcp-token`, the same value as Zer0's `zer0-mcp-token-tools0`.
 - **Who is asking (Zer0 identity):** Zer0 adds `X-Zer0-Identity: <JWT>` (contract v1, section A) next to the bearer
   token. On `tools/call` tools0 verifies it (RS256 from Zer0's JWKS, `iss`, `aud` = `tools0`, `exp`/`iat` with 60 s
   skew, `typ` = `zer0-identity`), requires the claim `tenant` (mapped with `TOOLS0_ZER0_TENANT_MAP`, else the same
@@ -41,7 +44,7 @@ unknown channel: nobody).
 | Tool | Arguments | Result (`structuredContent`, also as JSON text) |
 |---|---|---|
 | `ask_docs` | `question`, `audience`, `conversation` (`channel_id`, `thread_ts`, `is_dm`, `channel_private`), `asker_slack_id` | `interaction_id`, `kind` (ANSWER/CLARIFY/UNKNOWN/ERROR), `answer` (Slack mrkdwn), `confidence`, `citations` [`index`, `title`, `url`, `quote`], `follow_ups`, `suggested_people`, `used_restricted`, `cost_usd` |
-| `search_docs` | `query`, `audience`, `limit` (1–20, default 8) | `hits` [`document_id`, `title`, `source`, `url`, `owner`, `modified_at`, `snippet`], `broadened` |
+| `search_docs` | `query`, `audience`, `limit` (1–50, default 20) | `hits` [`document_id`, `title`, `source`, `url`, `owner`, `modified_at`, `snippet`], `total` (all matches), `truncated` (more matched than returned), `broadened` |
 | `read_document` | `document_id`, `audience`, `max_chars` (default 20000) | `document_id`, `title`, `source`, `url`, `text`, `truncated` |
 | `record_feedback` | `interaction_id`, `slack_user_id`, `rating` (up/down) | `ok` |
 | `submit_correction` | `interaction_id`, `author_slack_id`, `author_name`, `correction` | `correction_id`, `status: pending` |

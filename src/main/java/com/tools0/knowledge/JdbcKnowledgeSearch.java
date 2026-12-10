@@ -19,7 +19,7 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class JdbcKnowledgeSearch implements KnowledgeSearch {
 
-    static final int MAX_LIMIT = 20;
+    static final int MAX_LIMIT = 50;
     private static final int MAX_QUERY_CHARS = 500;
     private static final int RECENT_SNIPPET_CHARS = 300;
 
@@ -34,14 +34,15 @@ public class JdbcKnowledgeSearch implements KnowledgeSearch {
      * Ranks in the inner query and builds the (expensive) headline only for the rows that
      * survive the limit. The %s are the tsquery expression, the audience filter and the optional source-kind filter.
      * The audience filter is in the inner WHERE, so a hidden document is never ranked, never
-     * given a snippet and never counted against the limit.
+     * given a snippet and never counted against the limit. {@code total} counts every eligible match (the window
+     * runs before the LIMIT).
      */
     private static final String SEARCH_SQL = """
-            SELECT r.id, r.title, r.kind, r.url, r.owner_name, r.modified_at, r.rank, d.restricted,
+            SELECT r.id, r.title, r.kind, r.url, r.owner_name, r.modified_at, r.rank, r.total, d.restricted,
                    ts_headline('english', left(d.body, 400000), r.tsq, :options) AS snippet
             FROM (
                 SELECT d.id, d.title, s.kind, d.url, d.owner_name, d.modified_at, q.tsq,
-                       ts_rank_cd(d.search, q.tsq) AS rank
+                       ts_rank_cd(d.search, q.tsq) AS rank, count(*) OVER () AS total
                 FROM document d
                 JOIN source s ON s.id = d.source_id AND s.tenant_id = d.tenant_id
                 CROSS JOIN (SELECT %s AS tsq) q
@@ -98,9 +99,9 @@ public class JdbcKnowledgeSearch implements KnowledgeSearch {
         if (nodes == 0) {
             return new SearchResult(List.of(), false);
         }
-        List<SearchHit> hits = runSearch(STRICT_QUERY, tenantId, audience, q, capped, sourceKinds);
-        if (!hits.isEmpty()) {
-            return new SearchResult(hits, false);
+        SearchResult strict = runSearch(STRICT_QUERY, tenantId, audience, q, capped, sourceKinds, false);
+        if (!strict.hits().isEmpty()) {
+            return strict;
         }
 
         // Nothing matched every term: retry matching any term. Pointless for a single term.
@@ -110,25 +111,30 @@ public class JdbcKnowledgeSearch implements KnowledgeSearch {
             return new SearchResult(List.of(), false);
         }
         String anyTerm = lexemes.stream().map(JdbcKnowledgeSearch::quoteLexeme).collect(Collectors.joining(" | "));
-        return new SearchResult(runSearch(ANY_TERM_QUERY, tenantId, audience, anyTerm, capped, sourceKinds), true);
+        return runSearch(ANY_TERM_QUERY, tenantId, audience, anyTerm, capped, sourceKinds, true);
     }
 
-    private List<SearchHit> runSearch(String tsqueryExpression, long tenantId, Audience audience, String q,
-            int limit, Set<String> sourceKinds) {
+    private SearchResult runSearch(String tsqueryExpression, long tenantId, Audience audience, String q,
+            int limit, Set<String> sourceKinds, boolean broadened) {
         boolean byKind = sourceKinds != null && !sourceKinds.isEmpty();
         JdbcClient.StatementSpec statement = jdbc
                 .sql(SEARCH_SQL.formatted(tsqueryExpression, ELIGIBLE, byKind ? " AND s.kind IN (:kinds)" : ""));
         if (byKind) {
             statement = statement.param("kinds", List.copyOf(sourceKinds));
         }
-        return statement
+        long[] total = {0};
+        List<SearchHit> hits = statement
                 .param("q", q)
                 .param("members", membersJson(audience))
                 .param("tenant", tenantId)
                 .param("limit", limit)
                 .param("options", HEADLINE_OPTIONS)
-                .query((rs, n) -> hit(rs, rs.getDouble("rank")))
+                .query((rs, n) -> {
+                    total[0] = rs.getLong("total");
+                    return hit(rs, rs.getDouble("rank"));
+                })
                 .list();
+        return new SearchResult(hits, broadened, Math.max(total[0], hits.size()));
     }
 
     @Override

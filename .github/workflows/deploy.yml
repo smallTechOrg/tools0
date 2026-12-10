@@ -64,6 +64,8 @@ jobs:
       # secret tools0-slack-signing-secret, attached only when it has an enabled version.
       # TOOLS0_LLM_API_KEY (tools0-router0-api-key), TOOLS0_SLACK_BOT_TOKEN, TOOLS0_ENCRYPTION_KEY, TOOLS0_DATABASE_PASSWORD,
       # TOOLS0_GOOGLE_OAUTH_CLIENT_SECRET, TOOLS0_ZER0_CLIENT_SECRET and TOOLS0_CRON_TOKEN come from Secret Manager.
+      # TOOLS0_MCP_TOKEN (Zer0's bearer token for /mcp) comes from Secret Manager secret tools0-mcp-token, attached
+      # only when it has an enabled version. TOOLS0_VERSION (for /health) is the short SHA, set by deploy.sh.
       # TOOLS0_ENCRYPTION_KEY_PREVIOUS (key rotation only) comes from Secret Manager secret
       # tools0-encryption-key-previous; deploy.sh attaches it to the service and both jobs only when that secret has an
       # enabled version.
@@ -130,8 +132,11 @@ jobs:
       - name: Health check
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
         run: |
+          # /health answers {"status":"ok","version":"<short sha>"}: wait for the commit just deployed.
+          want="$(git rev-parse --short=7 HEAD)"
           for i in 1 2 3 4 5 6; do
-            if curl -fsS -m 60 "https://tools0.smalltech.in/health"; then echo; break; fi
+            if body="$(curl -fsS -m 60 "https://tools0.smalltech.in/health")" && echo "$body" \
+                && echo "$body" | grep -q "\"version\":\"$want\""; then break; fi
             echo "not healthy yet (attempt $i)"; sleep 10
             if [ "$i" = 6 ]; then echo "health check failed"; exit 1; fi
           done

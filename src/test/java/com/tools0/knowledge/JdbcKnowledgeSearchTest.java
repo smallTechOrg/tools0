@@ -144,15 +144,19 @@ class JdbcKnowledgeSearchTest extends IntegrationTest {
     }
 
     @Test
-    void limitIsClampedBetweenOneAndTwenty() {
-        for (int i = 0; i < 25; i++) {
+    void limitIsClampedBetweenOneAndFiftyAndTotalCountsEveryMatch() {
+        for (int i = 0; i < 55; i++) {
             put("d" + i, "Release notes " + i, "Release notes for build " + i, T0.plusSeconds(i));
         }
 
         assertThat(search.search(tenant.id(), ANYONE, "release", 0).hits()).hasSize(1);
-        assertThat(search.search(tenant.id(), ANYONE, "release", 5).hits()).hasSize(5);
-        assertThat(search.search(tenant.id(), ANYONE, "release", 500).hits()).hasSize(20);
-        assertThat(search.recent(tenant.id(), ANYONE, 500)).hasSize(20);
+        var five = search.search(tenant.id(), ANYONE, "release", 5);
+        assertThat(five.hits()).hasSize(5);
+        assertThat(five.total()).isEqualTo(55);
+        assertThat(five.truncated()).isTrue();
+        assertThat(search.search(tenant.id(), ANYONE, "release", 500).hits()).hasSize(50);
+        assertThat(search.search(tenant.id(), ANYONE, "build 7", 50).truncated()).isFalse();
+        assertThat(search.recent(tenant.id(), ANYONE, 500)).hasSize(50);
     }
 
     @Test

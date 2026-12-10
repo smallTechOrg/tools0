@@ -44,11 +44,11 @@ class OnboardingTest extends MultiTenantTest {
     }
 
     @Test
-    void healthSaysOnlyUpWithNoTenantNamesOrCounts() throws Exception {
+    void healthSaysOnlyStatusAndVersionWithNoTenantNamesOrCounts() throws Exception {
         MvcResult result = mvc.perform(get("/health")).andReturn();
 
         assertThat(result.getResponse().getStatus()).isEqualTo(200);
-        assertThat(result.getResponse().getContentAsString()).isEqualTo("{\"status\":\"UP\"}");
+        assertThat(result.getResponse().getContentAsString()).isEqualTo("{\"status\":\"ok\",\"version\":\"dev\"}");
     }
 
     // ---- the checklist ----
