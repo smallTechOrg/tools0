@@ -369,6 +369,32 @@ class GoogleDriveClientHttpTest extends IntegrationTest {
     }
 
     @Test
+    void uploadsBytesInOneMultipartRequestAndCanConvertToAGoogleFormat() throws IOException {
+        answers.put("POST /upload/drive/v3/files", item("up1", "Proposal", DriveText.GOOGLE_DOC, "ops"));
+        byte[] docx = "PK-docx-bytes".getBytes(StandardCharsets.UTF_8);
+
+        DriveItem saved = client.uploadFile(tenant.id(), "Proposal", "application/vnd.openxmlformats-officedocument."
+                + "wordprocessingml.document", docx, Optional.of(DriveText.GOOGLE_DOC), Optional.of("ops"),
+                Optional.empty());
+
+        assertThat(saved.id()).isEqualTo("up1");
+        Call call = calls.get(0);
+        assertThat(call.method()).isEqualTo("POST");
+        assertThat(call.query()).containsEntry("uploadType", "multipart").containsEntry("supportsAllDrives", "true");
+        assertThat(call.contentType()).startsWith("multipart/related");
+        assertThat(call.body()).contains("\"mimeType\":\"" + DriveText.GOOGLE_DOC + "\"", "\"name\":\"Proposal\"",
+                "\"parents\":[\"ops\"]", "PK-docx-bytes");
+
+        // No conversion: the metadata names no Google type.
+        client.uploadFile(tenant.id(), "a.pdf", "application/pdf", docx, Optional.empty(), Optional.empty(),
+                Optional.empty());
+        assertThat(calls.get(1).body()).doesNotContain("vnd.google-apps");
+        assertThatThrownBy(() -> client.uploadFile(tenant.id(), "x", "text/plain", docx,
+                Optional.of(DriveText.FOLDER), Optional.empty(), Optional.empty()))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void aDelegatedWriteSendsTheDelegatedTokenAndNeverTouchesTheStoredRefreshToken() throws IOException {
         FakeTokenSource tokens = new FakeTokenSource();
         GoogleDriveClient asUser = delegatingClient(tokens);

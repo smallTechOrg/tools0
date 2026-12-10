@@ -34,7 +34,8 @@ public class McpIdentityGate {
             "trello_create_card", Role.EDITOR,
             "drive_create_file", Role.EDITOR,
             "drive_copy_file", Role.EDITOR,
-            "drive_move_file", Role.EDITOR);
+            "drive_move_file", Role.EDITOR,
+            "gmail_save_attachment_to_drive", Role.EDITOR);
 
     /** The outcome: allowed (with the identity, if any) or refused with a plain reason. */
     public record Decision(boolean allowed, Identity identity, String reason) {

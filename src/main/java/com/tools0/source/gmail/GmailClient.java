@@ -35,6 +35,13 @@ public interface GmailClient {
     /** A thread with its messages, oldest first. Spam, trash and drafts are left out of {@code messages}. */
     record MailThread(String id, String historyId, String subject, List<Message> messages) {}
 
+    /** One attachment of a message: Gmail's id for it, its file name, media type and size in bytes. */
+    record AttachmentInfo(String attachmentId, String filename, String mimeType, long size) {}
+
+    /** A message and the files attached to it (subject, sender and date for the person to recognise it). */
+    record MessageAttachments(String messageId, String subject, String from, String date,
+                              List<AttachmentInfo> attachments) {}
+
     /** A person of the Workspace directory. */
     record DirectoryUser(String email, String name) {}
 
@@ -46,6 +53,26 @@ public interface GmailClient {
 
     /** One thread in full, or null when it no longer exists. */
     MailThread thread(String keyJson, String mailbox, String threadId) throws IOException;
+
+    /** Ids of up to {@code max} messages of the mailbox matching the Gmail search {@code query}, newest first. */
+    List<String> messageIds(String keyJson, String mailbox, String query, int max) throws IOException;
+
+    /** One message's attachments (none: an empty list), or null when the message does not exist. */
+    MessageAttachments attachments(String keyJson, String mailbox, String messageId) throws IOException;
+
+    /**
+     * The bytes of one attachment of the mailbox's message. Throws {@link TooLargeException} when it is larger than
+     * {@code maxBytes} (Gmail's reported size, checked again after decoding).
+     */
+    byte[] attachment(String keyJson, String mailbox, String messageId, String attachmentId, long maxBytes)
+            throws IOException;
+
+    /** The attachment is bigger than the limit given. */
+    class TooLargeException extends IOException {
+        public TooLargeException(String message) {
+            super(message);
+        }
+    }
 
     /** The non-suspended people of the Workspace, read as {@code adminEmail}. */
     List<DirectoryUser> directory(String keyJson, String adminEmail) throws IOException;

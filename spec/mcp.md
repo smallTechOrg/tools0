@@ -56,6 +56,8 @@ unknown channel: nobody).
 | `drive_create_file` | `kind` (doc/sheet/slides/folder), `name`, `folder_id`, `text` (doc only), `text_format` (plain/markdown, default plain) | `file_id`, `name`, `mime_type`, `web_view_link`, `parent_ids`, `index` |
 | `drive_copy_file` | `file_id`, `name` (new name), `folder_id` (target folder) | same as `drive_create_file`, for the copy |
 | `drive_move_file` | `file_id`, `folder_id` (new folder) | same as `drive_create_file`, for the moved file |
+| `gmail_list_attachments` | `message_id` or `query` (a Gmail search; `has:attachment` is added), at least one | `messages` [`message_id`, `subject`, `from`, `date`, `attachments` [`attachment_id`, `filename`, `mime_type`, `size_bytes`]] (up to 10 messages) |
+| `gmail_save_attachment_to_drive` | `message_id`, `attachment_id` or `filename`, `folder_id`, `name` (optional), `convert` (boolean, default false) | same as `drive_create_file`, for the saved file |
 
 Required arguments: `ask_docs` `question`; `search_docs` `query`; `read_document` `document_id`; `record_feedback`
 all three; `submit_correction` all but `author_name`; `linear_create_issue` `team`, `title`; `trello_create_card`
@@ -93,11 +95,18 @@ Annotations: the read tools (`ask_docs`, `search_docs`, `read_document`, `linear
   identity when the tenant has set up Workspace delegation and the email is on its verified domain; otherwise as the
   connected Google account. Results are the same either way.
 
+- **Gmail attachments** (C15). Both tools read only the caller's own mailbox (their verified Zer0 email); there is no
+  mailbox argument. `gmail_list_attachments` is read-only (`readOnlyHint: true`, viewer role).
+  `gmail_save_attachment_to_drive` needs the editor role and, like the Drive write tools, runs as soon as called.
+  Attachments over 25 MB are refused. `convert: true` turns Word, Excel, PowerPoint, OpenDocument, RTF, text and CSV
+  files into a Google Doc, Sheet or Slides (the result's `mime_type` says which); a file of another kind is refused.
+
 ## Not offered over MCP
 
 - Editing the content of an existing file, issue or card; renaming; deleting or trashing anything; changing
   sharing or permissions. A Drive move only changes a file's folder.
-- Uploading arbitrary files to Drive (only new Google Docs, Sheets, Slides and folders, and copies).
+- Uploading arbitrary files to Drive, except saving an attachment of the caller's own Gmail (C15), up to 25 MB.
+  Otherwise only new Google Docs, Sheets, Slides and folders, and copies.
 - Streaming progress (Zer0 shows its own status).
 
 tools0's own Slack bot keeps its confirm-gated Linear and Trello drafts (C7) and has no Drive write tools

@@ -72,6 +72,15 @@ public interface DriveClient {
     /** Moves a file or folder into newParentId, out of all its current folders. Returns the moved item. */
     DriveItem moveFile(long tenantId, String fileId, String newParentId, Optional<String> actAs) throws IOException;
 
+    /**
+     * Uploads a file's bytes as a new Drive file in one multipart request. {@code mediaType} is the type of the bytes.
+     * {@code convertTo} is DriveText.GOOGLE_DOC, GOOGLE_SHEET or GOOGLE_SLIDES to have Drive convert the upload into
+     * that Google format (else the file keeps its format). parentId empty: the top of My Drive. actAs as for
+     * {@link #createFile}.
+     */
+    DriveItem uploadFile(long tenantId, String name, String mediaType, byte[] content, Optional<String> convertTo,
+                         Optional<String> parentId, Optional<String> actAs) throws IOException;
+
     /** {@link #createFile} as the connected account. */
     default DriveItem createFile(long tenantId, String name, String mimeType, Optional<String> parentId,
                                  Optional<DocText> docText) throws IOException {

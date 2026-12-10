@@ -70,12 +70,13 @@ public class DocsTools {
     private final TenantService tenants;
     private final ToolActions actions;
     private final DriveActions driveActions;
+    private final GmailActions gmailActions;
     private final com.tools0.stale.StaleDocs staleDocs;
 
     public DocsTools(Agent agent, KnowledgeSearch knowledge, ConversationRepository conversations,
             InteractionRepository interactions, FeedbackRepository feedback, CorrectionRepository corrections,
             BudgetService budget, TenantService tenants, ToolActions actions, DriveActions driveActions,
-            com.tools0.stale.StaleDocs staleDocs) {
+            GmailActions gmailActions, com.tools0.stale.StaleDocs staleDocs) {
         this.agent = agent;
         this.knowledge = knowledge;
         this.conversations = conversations;
@@ -86,6 +87,7 @@ public class DocsTools {
         this.tenants = tenants;
         this.actions = actions;
         this.driveActions = driveActions;
+        this.gmailActions = gmailActions;
         this.staleDocs = staleDocs;
     }
 
@@ -95,6 +97,7 @@ public class DocsTools {
         List<Map<String, Object>> all = new ArrayList<>(knowledgeDefinitions());
         all.addAll(actions.definitions());
         all.addAll(driveActions.definitions());
+        all.addAll(gmailActions.definitions());
         return all;
     }
 
@@ -169,6 +172,7 @@ public class DocsTools {
                 case "submit_correction" -> correction(tenantId, args);
                 default -> ToolActions.NAMES.contains(name) ? actions.call(tenantId, name, args)
                         : DriveActions.NAMES.contains(name) ? driveActions.call(tenantId, name, args, who)
+                        : GmailActions.NAMES.contains(name) ? gmailActions.call(tenantId, name, args, who)
                         : Outcome.fail("Unknown tool: " + name);
             };
         } catch (BadArgument e) {
