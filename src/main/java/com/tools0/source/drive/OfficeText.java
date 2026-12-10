@@ -34,6 +34,18 @@ final class OfficeText {
     }
 
     static String extract(String mimeType, byte[] content) throws IOException {
+        return extract(mimeType, content, "## ");
+    }
+
+    /**
+     * A workbook as text with each sheet introduced by {@code "Tab: <name>"} (what Zer0's open_google_file promises),
+     * then its rows, tab-separated.
+     */
+    static String sheetTabs(byte[] xlsx) throws IOException {
+        return extract(XLSX, xlsx, "Tab: ");
+    }
+
+    private static String extract(String mimeType, byte[] content, String sheetHeading) throws IOException {
         TreeMap<String, byte[]> parts = new TreeMap<>();
         try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(content))) {
             for (ZipEntry entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
@@ -46,7 +58,7 @@ final class OfficeText {
         try {
             return switch (mimeType) {
                 case DOCX -> docx(parts);
-                case XLSX -> xlsx(parts);
+                case XLSX -> xlsx(parts, sheetHeading);
                 default -> pptx(parts);
             };
         } catch (XMLStreamException e) {
@@ -101,7 +113,7 @@ final class OfficeText {
 
     // ---- xlsx: shared strings resolve cell values; one tab-separated line per row, per sheet ----
 
-    private static String xlsx(TreeMap<String, byte[]> parts) throws XMLStreamException {
+    private static String xlsx(TreeMap<String, byte[]> parts, String sheetHeading) throws XMLStreamException {
         List<String> shared = new ArrayList<>();
         byte[] sharedXml = parts.get("xl/sharedStrings.xml");
         if (sharedXml != null) {
@@ -145,7 +157,7 @@ final class OfficeText {
         StringBuilder out = new StringBuilder();
         for (int i = 0; i < sheets.size(); i++) {
             if (i < sheetNames.size() && sheetNames.get(i) != null) {
-                out.append("## ").append(sheetNames.get(i)).append('\n');
+                out.append(sheetHeading).append(sheetNames.get(i)).append('\n');
             }
             XMLStreamReader r = reader(parts.get(sheets.get(i)));
             List<String> row = new ArrayList<>();

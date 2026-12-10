@@ -12,6 +12,7 @@ import com.google.api.client.http.HttpResponseException;
 import com.google.api.client.http.javanet.NetHttpTransport;
 import com.google.api.client.json.gson.GsonFactory;
 import com.google.api.services.drive.Drive;
+import com.google.api.services.drive.model.Comment;
 import com.google.api.services.drive.model.DriveList;
 import com.google.api.services.drive.model.File;
 import com.google.api.services.drive.model.FileList;
@@ -67,6 +68,13 @@ public class GoogleDriveClient implements DriveClient {
     public static final String DELEGATION_DENIED_MESSAGE = "Google did not accept tools0's delegated Drive access. "
             + "Check that " + HttpGmailClient.DRIVE_SCOPE + " is added to tools0's service account client under "
             + "Domain-wide delegation in the Google Admin console.";
+    /** Reads as the person asking (open, list, comment). */
+    public static final String READ_NOT_FOUND_MESSAGE =
+            "Google Drive has no file or folder at that link, or you cannot see it.";
+    public static final String READ_TOO_LARGE_MESSAGE = "That file is too large for tools0 to open.";
+    public static final String READ_UNSUPPORTED_MESSAGE = "Google Drive cannot give tools0 the text of that file.";
+    public static final String COMMENT_NO_ACCESS_MESSAGE = "You are not allowed to comment on that file.";
+    public static final String READ_NO_ACCESS_MESSAGE = "You are not allowed to open that file.";
     /** Followed by Google's reason code. */
     public static final String NOT_ACCEPTED_PREFIX = "Google Drive did not accept the request: ";
 
@@ -355,6 +363,133 @@ public class GoogleDriveClient implements DriveClient {
         } catch (IOException e) {
             throw translateWrite(e, actAs.isPresent());
         }
+    }
+
+    /** What a read as the person asking needs to know about a file. */
+    private static final String DESCRIBE_FIELDS = "id, name, mimeType, modifiedTime, webViewLink, size, "
+            + "owners(displayName, emailAddress)";
+    /** Pages of children read at most to count them (so {@code total} is exact up to this many pages). */
+    static final int MAX_CHILD_PAGES = 10;
+
+    @Override
+    public DriveFile describe(long tenantId, String fileId, String actAs) throws IOException {
+        try {
+            return toDriveFile(writer(tenantId, Optional.of(actAs)).files().get(fileId)
+                    .setSupportsAllDrives(true).setFields(DESCRIBE_FIELDS).execute());
+        } catch (IOException e) {
+            throw translateRead(e, READ_NO_ACCESS_MESSAGE);
+        }
+    }
+
+    @Override
+    public byte[] read(long tenantId, String fileId, Optional<String> exportAs, long maxBytes, String actAs)
+            throws IOException {
+        try {
+            Drive drive = writer(tenantId, Optional.of(actAs));
+            try (InputStream in = exportAs.isPresent()
+                    ? drive.files().export(fileId, exportAs.get()).executeMediaAsInputStream()
+                    : drive.files().get(fileId).setSupportsAllDrives(true).executeMediaAsInputStream()) {
+                byte[] bytes = in.readNBytes((int) Math.min(Integer.MAX_VALUE - 8, maxBytes + 1));
+                if (bytes.length > maxBytes) {
+                    throw new DriveReadException(DriveReadException.TOO_LARGE, READ_TOO_LARGE_MESSAGE);
+                }
+                return bytes;
+            }
+        } catch (IOException e) {
+            throw translateRead(e, READ_NO_ACCESS_MESSAGE);
+        }
+    }
+
+    @Override
+    public Children listChildren(long tenantId, String folderId, Optional<String> nameContains, int limit,
+                                 String actAs) throws IOException {
+        try {
+            Drive drive = writer(tenantId, Optional.of(actAs));
+            String q = inParent(folderId) + " and trashed = false" + nameContains
+                    .map(n -> " and name contains '" + n.replace("\\", "\\\\").replace("'", "\\'") + "'")
+                    .orElse("");
+            List<DriveFile> files = new ArrayList<>();
+            int total = 0;
+            String pageToken = null;
+            int pages = 0;
+            do {
+                FileList page = drive.files().list()
+                        .setQ(q)
+                        .setSupportsAllDrives(true)
+                        .setIncludeItemsFromAllDrives(true)
+                        .setOrderBy("folder,name")
+                        .setPageSize(PAGE_SIZE)
+                        .setFields(FILE_FIELDS)
+                        .setPageToken(pageToken)
+                        .execute();
+                for (File f : page.getFiles()) {
+                    total++;
+                    if (files.size() < limit) {
+                        files.add(toDriveFile(f));
+                    }
+                }
+                pageToken = page.getNextPageToken();
+                pages++;
+            } while (pageToken != null && pages < MAX_CHILD_PAGES);
+            // More pages than tools0 counts: total is a lower bound, and the list is certainly cut short.
+            return new Children(files, total, total > files.size() || pageToken != null);
+        } catch (IOException e) {
+            throw translateRead(e, READ_NO_ACCESS_MESSAGE);
+        }
+    }
+
+    @Override
+    public String addComment(long tenantId, String fileId, String text, Optional<String> quote, String actAs)
+            throws IOException {
+        Comment comment = new Comment().setContent(text);
+        quote.ifPresent(q -> comment.setQuotedFileContent(
+                new Comment.QuotedFileContent().setMimeType("text/plain").setValue(q)));
+        try {
+            return writer(tenantId, Optional.of(actAs)).comments().create(fileId, comment).setFields("id")
+                    .execute().getId();
+        } catch (IOException e) {
+            throw translateRead(e, COMMENT_NO_ACCESS_MESSAGE);
+        }
+    }
+
+    /**
+     * Drive's refusals of a call made as the person asking, as plain messages: a 401 or a missing scope means Google
+     * did not accept tools0's delegated access ({@link #DELEGATION_DENIED_MESSAGE}); a 404 is {@code not_found}; Drive's
+     * export size limit {@code too_large}; a file Drive cannot export {@code unsupported}; any other 403
+     * {@code no_access} with {@code forbidden}; anything else {@link #NOT_ACCEPTED_PREFIX} and Google's reason code.
+     */
+    static IOException translateRead(IOException e, String forbidden) {
+        if (e instanceof DriveReadException || e instanceof SourceAccessException) {
+            return e;
+        }
+        for (Throwable t = e; t != null; t = t.getCause() == t ? null : t.getCause()) {
+            if (t instanceof HttpResponseException http && http.getStatusCode() == 401) {
+                return new SourceAccessException(DELEGATION_DENIED_MESSAGE);
+            }
+        }
+        if (!(e instanceof HttpResponseException http)) {
+            return e;
+        }
+        int status = http.getStatusCode();
+        List<String> reasons = reasons(http.getContent());
+        if (status == 404) {
+            return new DriveReadException(DriveReadException.NOT_FOUND, READ_NOT_FOUND_MESSAGE);
+        }
+        if (status == 403 && reasons.contains("exportSizeLimitExceeded")) {
+            return new DriveReadException(DriveReadException.TOO_LARGE, READ_TOO_LARGE_MESSAGE);
+        }
+        if (status == 403 && (reasons.contains("insufficientPermissions")
+                || reasons.contains("ACCESS_TOKEN_SCOPE_INSUFFICIENT"))) {
+            return new SourceAccessException(DELEGATION_DENIED_MESSAGE);
+        }
+        if (reasons.contains("cannotExportFile") || reasons.contains("fileNotExportable")) {
+            return new DriveReadException(DriveReadException.UNSUPPORTED, READ_UNSUPPORTED_MESSAGE);
+        }
+        if (status == 403) {
+            return new DriveReadException(DriveReadException.NO_ACCESS, forbidden);
+        }
+        String reason = reasons.isEmpty() ? "HTTP " + status : reasons.get(0);
+        return new IOException(NOT_ACCEPTED_PREFIX + reason);
     }
 
     private static DriveItem toDriveItem(File f) {

@@ -42,6 +42,7 @@ public class HttpTrelloClient implements TrelloClient {
 
     public static final String BASE = "https://api.trello.com/1";
     public static final String REJECTED = "Trello rejected the key or token. Reconnect Trello on the Sources page.";
+    public static final String NOT_FOUND = "Trello could not find that board or card (HTTP 404)";
 
     static final int PAGE = 1000;
     static final int MAX_RETRIES = 4;
@@ -218,6 +219,103 @@ public class HttpTrelloClient implements TrelloClient {
         return new CreatedCard(id, url);
     }
 
+    @Override
+    public CardInfo card(String key, String token, String cardIdOrShortLink) throws IOException {
+        Map<String, String> query = new LinkedHashMap<>();
+        query.put("fields", "name,shortUrl,idBoard,idList,closed,due,dueComplete,dateLastActivity,idLabels");
+        query.put("list", "true");
+        query.put("list_fields", "name");
+        query.put("members", "true");
+        query.put("member_fields", "fullName,username,email");
+        JsonObject c = object(get(key, token, "/cards/" + id(cardIdOrShortLink), query));
+        List<String> labelIds = new ArrayList<>();
+        if (c.get("idLabels") instanceof JsonArray array) {
+            array.forEach(e -> {
+                if (e.isJsonPrimitive()) {
+                    labelIds.add(e.getAsString());
+                }
+            });
+        }
+        boolean closed = c.has("closed") && c.get("closed").isJsonPrimitive() && c.get("closed").getAsBoolean();
+        boolean dueComplete = c.has("dueComplete") && c.get("dueComplete").isJsonPrimitive()
+                && c.get("dueComplete").getAsBoolean();
+        return new CardInfo(text(c, "id"), text(c, "name"), text(c, "shortUrl"), text(c, "idBoard"),
+                text(c, "idList"), text(obj(c, "list"), "name"), closed, instant(c, "due"), dueComplete,
+                instant(c, "dateLastActivity"), members(c.get("members")), labelIds);
+    }
+
+    @Override
+    public List<Member> boardMembers(String key, String token, String boardId) throws IOException {
+        return members(parse(get(key, token, "/boards/" + id(boardId) + "/members",
+                Map.of("fields", "fullName,username,email"))));
+    }
+
+    @Override
+    public List<Member> searchMembers(String key, String token, String query, String boardId) throws IOException {
+        Map<String, String> params = new LinkedHashMap<>();
+        params.put("query", query);
+        params.put("idBoard", id(boardId));
+        params.put("limit", "5");
+        return members(parse(get(key, token, "/search/members", params)));
+    }
+
+    @Override
+    public List<Label> boardLabels(String key, String token, String boardId) throws IOException {
+        JsonArray array = array(get(key, token, "/boards/" + id(boardId) + "/labels",
+                Map.of("fields", "name,color", "limit", "1000")));
+        List<Label> labels = new ArrayList<>();
+        for (JsonElement e : array) {
+            if (e.isJsonObject()) {
+                JsonObject l = e.getAsJsonObject();
+                labels.add(new Label(text(l, "id"), text(l, "name"), text(l, "color")));
+            }
+        }
+        return labels;
+    }
+
+    @Override
+    public void updateCard(String key, String token, String cardId, String listId, String due) throws IOException {
+        Map<String, String> form = new LinkedHashMap<>();
+        if (listId != null) {
+            form.put("idList", listId);
+        }
+        if (due != null) {
+            form.put("due", due);
+        }
+        if (!form.isEmpty()) {
+            send(key, token, "PUT", "/cards/" + id(cardId), Map.of(), form);
+        }
+    }
+
+    @Override
+    public void addMember(String key, String token, String cardId, String memberId) throws IOException {
+        send(key, token, "POST", "/cards/" + id(cardId) + "/idMembers", Map.of(), Map.of("value", memberId));
+    }
+
+    @Override
+    public void addLabel(String key, String token, String cardId, String labelId) throws IOException {
+        send(key, token, "POST", "/cards/" + id(cardId) + "/idLabels", Map.of(), Map.of("value", labelId));
+    }
+
+    @Override
+    public void comment(String key, String token, String cardId, String text) throws IOException {
+        send(key, token, "POST", "/cards/" + id(cardId) + "/actions/comments", Map.of(), Map.of("text", text));
+    }
+
+    private static List<Member> members(JsonElement element) {
+        List<Member> members = new ArrayList<>();
+        if (element instanceof JsonArray array) {
+            for (JsonElement e : array) {
+                if (e.isJsonObject()) {
+                    JsonObject m = e.getAsJsonObject();
+                    members.add(new Member(text(m, "id"), text(m, "fullName"), text(m, "username"),
+                            text(m, "email")));
+                }
+            }
+        }
+        return members;
+    }
+
     // ---- parsing ---------------------------------------------------------------------------
 
     /** Comments on the board's open cards, newest first, up to {@link #COMMENTS_PER_CARD} per card. */
@@ -329,7 +427,7 @@ public class HttpTrelloClient implements TrelloClient {
                 StringBuilder body = new StringBuilder();
                 form.forEach((k, v) -> body.append(body.isEmpty() ? "" : "&").append(k).append('=').append(enc(v)));
                 request.header("Content-Type", "application/x-www-form-urlencoded")
-                        .POST(HttpRequest.BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8));
+                        .method(method, HttpRequest.BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8));
             }
             HttpResponse<String> response;
             try {
@@ -356,7 +454,7 @@ public class HttpTrelloClient implements TrelloClient {
                 continue;
             }
             if (status == 404) {
-                throw new IOException("Trello could not find that board or card (HTTP 404)");
+                throw new IOException(NOT_FOUND);
             }
             if (status / 100 != 2) {
                 throw new IOException("Trello answered HTTP " + status);

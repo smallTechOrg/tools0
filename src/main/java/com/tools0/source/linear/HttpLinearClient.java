@@ -191,6 +191,106 @@ public class HttpLinearClient implements LinearClient {
         return new Created(text(issue, "identifier"), text(issue, "url"));
     }
 
+    private static final String ISSUE_INFO = "id identifier title url updatedAt dueDate state { name type } "
+            + "assignee { email } team { id }";
+
+    @Override
+    public java.util.Optional<IssueInfo> issue(String apiKey, String identifier) throws IOException {
+        int dash = identifier.lastIndexOf('-');
+        if (dash <= 0) {
+            return java.util.Optional.empty();
+        }
+        Map<String, Object> variables = new LinkedHashMap<>();
+        variables.put("team", identifier.substring(0, dash));
+        try {
+            variables.put("number", Integer.parseInt(identifier.substring(dash + 1)));
+        } catch (NumberFormatException e) {
+            return java.util.Optional.empty();
+        }
+        JsonObject data = query(apiKey, "query($team: String!, $number: Float!) { issues(first: 1, filter: { "
+                + "team: { key: { eqIgnoreCase: $team } }, number: { eq: $number } }) { nodes { " + ISSUE_INFO
+                + " } } }", variables);
+        List<JsonObject> found = nodes(obj(data, "issues"));
+        return found.isEmpty() ? java.util.Optional.empty() : java.util.Optional.of(issueInfo(found.get(0)));
+    }
+
+    @Override
+    public List<WorkflowState> states(String apiKey, String teamId) throws IOException {
+        List<WorkflowState> states = new ArrayList<>();
+        for (JsonObject n : pages(apiKey, "workflowStates", "query($team: ID!, $after: String) { workflowStates("
+                + "first: " + LIST_PAGE + ", after: $after, filter: { team: { id: { eq: $team } } }) { nodes { "
+                + "id name type } " + PAGE_INFO + " } }", Map.of("team", teamId))) {
+            states.add(new WorkflowState(text(n, "id"), text(n, "name"), text(n, "type")));
+        }
+        return states;
+    }
+
+    @Override
+    public java.util.Optional<String> userIdByEmail(String apiKey, String email) throws IOException {
+        JsonObject data = query(apiKey, "query($email: String!) { users(first: 2, filter: { email: { "
+                + "eqIgnoreCase: $email } }) { nodes { id email } } }", Map.of("email", email));
+        List<JsonObject> found = nodes(obj(data, "users"));
+        return found.size() == 1 ? java.util.Optional.ofNullable(text(found.get(0), "id"))
+                : java.util.Optional.empty();
+    }
+
+    @Override
+    public List<Label> labels(String apiKey, String teamId) throws IOException {
+        List<Label> labels = new ArrayList<>();
+        for (JsonObject n : pages(apiKey, "issueLabels", "query($team: ID!, $after: String) { issueLabels("
+                + "first: " + LIST_PAGE + ", after: $after, filter: { or: [ { team: { id: { eq: $team } } }, "
+                + "{ team: { null: true } } ] }) { nodes { id name } " + PAGE_INFO + " } }", Map.of("team", teamId))) {
+            labels.add(new Label(text(n, "id"), text(n, "name")));
+        }
+        return labels;
+    }
+
+    @Override
+    public IssueInfo updateIssue(String apiKey, String issueId, IssueChange change) throws IOException {
+        Map<String, Object> input = new LinkedHashMap<>();
+        if (change.stateId() != null) {
+            input.put("stateId", change.stateId());
+        }
+        if (change.assigneeId() != null) {
+            input.put("assigneeId", change.assigneeId());
+        }
+        if (change.priority() != null) {
+            input.put("priority", change.priority());
+        }
+        if (change.addLabelIds() != null && !change.addLabelIds().isEmpty()) {
+            input.put("addedLabelIds", change.addLabelIds());
+        }
+        if (change.dueDate() != null) {
+            input.put("dueDate", change.dueDate());
+        }
+        JsonObject data = query(apiKey, "mutation($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, "
+                + "input: $input) { success issue { " + ISSUE_INFO + " } } }", Map.of("id", issueId, "input", input));
+        JsonObject updated = obj(data, "issueUpdate");
+        JsonObject issue = obj(updated, "issue");
+        if (updated == null || !updated.has("success") || !updated.get("success").getAsBoolean() || issue == null) {
+            throw new IOException("Linear did not update the issue");
+        }
+        return issueInfo(issue);
+    }
+
+    @Override
+    public String comment(String apiKey, String issueId, String body) throws IOException {
+        JsonObject data = query(apiKey, "mutation($input: CommentCreateInput!) { commentCreate(input: $input) "
+                + "{ success comment { id url } } }", Map.of("input", Map.of("issueId", issueId, "body", body)));
+        JsonObject created = obj(data, "commentCreate");
+        JsonObject comment = obj(created, "comment");
+        if (created == null || !created.has("success") || !created.get("success").getAsBoolean() || comment == null) {
+            throw new IOException("Linear did not add the comment");
+        }
+        return text(comment, "url");
+    }
+
+    private static IssueInfo issueInfo(JsonObject n) {
+        return new IssueInfo(text(n, "id"), text(n, "identifier"), text(n, "title"), text(n, "url"),
+                text(obj(n, "state"), "name"), text(obj(n, "state"), "type"), text(obj(n, "assignee"), "email"),
+                instant(n, "updatedAt"), text(n, "dueDate"), text(obj(n, "team"), "id"));
+    }
+
     // ---- GraphQL plumbing ------------------------------------------------------------------
 
     /** Runs a query that takes {@code $after} and walks every page of the connection named {@code field}. */

@@ -122,6 +122,13 @@ public class McpController {
         Map<String, Object> out = new LinkedHashMap<>();
         if (outcome.error() != null) {
             out.put("content", List.of(Map.of("type", "text", "text", outcome.error())));
+            if (outcome.code() != null) {
+                // A reason the caller's code can act on (e.g. not_found), next to the sentence for people.
+                Map<String, Object> structured = new LinkedHashMap<>();
+                structured.put("error", outcome.code());
+                structured.put("message", outcome.error());
+                out.put("structuredContent", structured);
+            }
             out.put("isError", true);
         } else {
             out.put("content", List.of(Map.of("type", "text", "text", GSON.toJson(outcome.result()))));

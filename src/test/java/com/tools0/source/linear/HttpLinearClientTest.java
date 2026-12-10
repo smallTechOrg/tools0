@@ -329,4 +329,91 @@ class HttpLinearClientTest {
         assertThat(client.countIssues(KEY, "t", 3)).isEqualTo(3);
         assertThat(requests).hasSize(3);
     }
+
+    // ---- SMA-191: read, update and comment on one issue ----
+
+    private static final String ISSUE_NODE = "{\"id\": \"i-12\", \"identifier\": \"ENG-12\", \"title\": \"Login bug\", "
+            + "\"url\": \"https://linear.app/acme/issue/ENG-12/login-bug\", \"updatedAt\": \"2026-12-01T10:00:00.000Z\", "
+            + "\"dueDate\": \"2026-12-20\", \"state\": {\"name\": \"In Progress\", \"type\": \"started\"}, "
+            + "\"assignee\": {\"email\": \"priya@example.com\"}, \"team\": {\"id\": \"team-eng\"}}";
+
+    @Test
+    void findsOneIssueByTeamKeyAndNumber() throws IOException {
+        script.add(Resp.ok("{\"data\": {\"issues\": {\"nodes\": [" + ISSUE_NODE + "]}}}"));
+        script.add(Resp.ok("{\"data\": {\"issues\": {\"nodes\": []}}}"));
+
+        LinearClient.IssueInfo issue = client.issue(KEY, "ENG-12").orElseThrow();
+
+        assertThat(issue).isEqualTo(new LinearClient.IssueInfo("i-12", "ENG-12", "Login bug",
+                "https://linear.app/acme/issue/ENG-12/login-bug", "In Progress", "started", "priya@example.com",
+                Instant.parse("2026-12-01T10:00:00Z"), "2026-12-20", "team-eng"));
+        assertThat(requests.get(0).body().get("query").getAsString())
+                .contains("team: { key: { eqIgnoreCase: $team } }", "number: { eq: $number }");
+        assertThat(variables(0)).isEqualTo(GSON.fromJson("{\"team\": \"ENG\", \"number\": 12}", JsonObject.class));
+
+        assertThat(client.issue(KEY, "ENG-999")).isEmpty();
+        // Not an identifier at all: Linear is not asked.
+        assertThat(client.issue(KEY, "ENG-x")).isEmpty();
+        assertThat(requests).hasSize(2);
+    }
+
+    @Test
+    void updatesOnlyTheFieldsGivenAndAddsLabelsWithoutReplacingThem() throws IOException {
+        script.add(Resp.ok("{\"data\": {\"issueUpdate\": {\"success\": true, \"issue\": " + ISSUE_NODE + "}}}"));
+        script.add(Resp.ok("{\"data\": {\"issueUpdate\": {\"success\": true, \"issue\": " + ISSUE_NODE + "}}}"));
+        script.add(Resp.ok("{\"data\": {\"issueUpdate\": {\"success\": false, \"issue\": null}}}"));
+
+        LinearClient.IssueInfo updated = client.updateIssue(KEY, "i-12",
+                new LinearClient.IssueChange("st-done", "u-1", 0, List.of("l-1", "l-2"), "2026-12-20"));
+
+        assertThat(updated.identifier()).isEqualTo("ENG-12");
+        assertThat(requests.get(0).body().get("query").getAsString()).startsWith("mutation")
+                .contains("issueUpdate(id: $id, input: $input)");
+        assertThat(variables(0)).isEqualTo(GSON.fromJson("""
+                {"id": "i-12", "input": {"stateId": "st-done", "assigneeId": "u-1", "priority": 0,
+                 "addedLabelIds": ["l-1", "l-2"], "dueDate": "2026-12-20"}}
+                """, JsonObject.class));
+
+        client.updateIssue(KEY, "i-12", new LinearClient.IssueChange(null, null, null, List.of(), "2026-12-21"));
+        assertThat(variables(1).getAsJsonObject("input").keySet()).containsExactly("dueDate");
+
+        assertThatThrownBy(() -> client.updateIssue(KEY, "i-12",
+                new LinearClient.IssueChange("s", null, null, List.of(), null)))
+                .isInstanceOf(IOException.class).hasMessage("Linear did not update the issue");
+    }
+
+    @Test
+    void readsStatesLabelsAndAUserByEmail() throws IOException {
+        script.add(Resp.ok("{\"data\": {\"workflowStates\": {\"nodes\": [{\"id\": \"s1\", \"name\": \"Todo\", "
+                + "\"type\": \"unstarted\"}, {\"id\": \"s2\", \"name\": \"Done\", \"type\": \"completed\"}], "
+                + "\"pageInfo\": {\"hasNextPage\": false}}}}"));
+        script.add(Resp.ok("{\"data\": {\"issueLabels\": {\"nodes\": [{\"id\": \"l1\", \"name\": \"bug\"}], "
+                + "\"pageInfo\": {\"hasNextPage\": false}}}}"));
+        script.add(Resp.ok("{\"data\": {\"users\": {\"nodes\": [{\"id\": \"u1\", \"email\": \"priya@example.com\"}]}}}"));
+        script.add(Resp.ok("{\"data\": {\"users\": {\"nodes\": []}}}"));
+
+        assertThat(client.states(KEY, "team-eng")).containsExactly(
+                new LinearClient.WorkflowState("s1", "Todo", "unstarted"),
+                new LinearClient.WorkflowState("s2", "Done", "completed"));
+        assertThat(variables(0).get("team").getAsString()).isEqualTo("team-eng");
+        assertThat(client.labels(KEY, "team-eng")).containsExactly(new LinearClient.Label("l1", "bug"));
+        assertThat(requests.get(1).body().get("query").getAsString()).contains("{ team: { null: true } }");
+        assertThat(client.userIdByEmail(KEY, "Priya@Example.com")).contains("u1");
+        assertThat(requests.get(2).body().get("query").getAsString()).contains("eqIgnoreCase: $email");
+        assertThat(client.userIdByEmail(KEY, "nobody@example.com")).isEmpty();
+    }
+
+    @Test
+    void addsACommentAndReturnsItsLink() throws IOException {
+        script.add(Resp.ok("{\"data\": {\"commentCreate\": {\"success\": true, \"comment\": {\"id\": \"c1\", "
+                + "\"url\": \"https://linear.app/acme/issue/ENG-12#comment-c1\"}}}}"));
+        script.add(Resp.ok("{\"data\": {\"commentCreate\": {\"success\": false, \"comment\": null}}}"));
+
+        assertThat(client.comment(KEY, "i-12", "Shipped in **v2**"))
+                .isEqualTo("https://linear.app/acme/issue/ENG-12#comment-c1");
+        assertThat(variables(0)).isEqualTo(GSON.fromJson(
+                "{\"input\": {\"issueId\": \"i-12\", \"body\": \"Shipped in **v2**\"}}", JsonObject.class));
+        assertThatThrownBy(() -> client.comment(KEY, "i-12", "x")).isInstanceOf(IOException.class)
+                .hasMessage("Linear did not add the comment");
+    }
 }

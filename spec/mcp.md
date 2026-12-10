@@ -21,8 +21,9 @@ every agent in the stack. Zer0 reaches tools0 over the **Model Context Protocol*
   token. On `tools/call` tools0 verifies it (RS256 from Zer0's JWKS, `iss`, `aud` = `tools0`, `exp`/`iat` with 60 s
   skew, `typ` = `zer0-identity`), requires the claim `tenant` (mapped with `TOOLS0_ZER0_TENANT_MAP`, else the same
   slug) to be the token's tenant, and requires `viewer`+ for every tool and `editor`+ for the tools that change
-  something outside tools0: `linear_create_issue`, `trello_create_card`, `drive_create_file`, `drive_copy_file` and
-  `drive_move_file`. A refusal is an `isError: true` result with a plain reason. A call without the header is
+  something outside tools0: `linear_create_issue`, `trello_create_card`, `drive_create_file`, `drive_copy_file`,
+  `drive_move_file`, `gmail_save_attachment_to_drive`, `comment_google_doc`, `linear_update_issue`, `linear_comment`,
+  `trello_update_card` and `trello_comment`. A refusal is an `isError: true` result with a plain reason. A call without the header is
   always refused. `initialize`, `ping` and `tools/list` are not filtered. Identity
   decides who may use tools0; the `audience` below still alone decides which documents. Details:
   [zer0-identity.md](zer0-identity.md).
@@ -58,14 +59,28 @@ unknown channel: nobody).
 | `drive_move_file` | `file_id`, `folder_id` (new folder) | same as `drive_create_file`, for the moved file |
 | `gmail_list_attachments` | `message_id` or `query` (a Gmail search; `has:attachment` is added), at least one | `messages` [`message_id`, `subject`, `from`, `date`, `attachments` [`attachment_id`, `filename`, `mime_type`, `size_bytes`]] (up to 10 messages) |
 | `gmail_save_attachment_to_drive` | `message_id`, `attachment_id` or `filename`, `folder_id`, `name` (optional), `convert` (boolean, default false) | same as `drive_create_file`, for the saved file |
+| `open_google_file` | `url` (Docs / Sheets / Slides / Drive file link, or the file id), `max_chars` (100–200000, default 40000) | `title`, `url`, `mime_type`, `kind` (doc, sheet, slides, pdf, other), `modified_time`, `owner_email`, `text` (a sheet: each tab as `Tab: <name>`, then its rows, tab-separated), `truncated` |
+| `drive_list_folder` | `folder` (folder link or id; `root` is the person's My Drive), `limit` (1–50, default 20), `name_contains` | `folder`, `url`, `items` [`id`, `name`, `url`, `mime_type`, `modified_time`, `owner_email`] (direct children, folders first, then by name), `total`, `truncated` |
+| `comment_google_doc` | `url`, `text` (≤ 2000), `quote` (optional: the text in the file it is about) | `url` (link to the comment), `comment_id`, `title` |
+| `linear_get_issue` | `issue` (identifier like `ENG-12`, or its Linear link) | `identifier`, `title`, `url`, `state`, `state_type` (backlog, unstarted, started, completed, canceled, triage), `assignee_email`, `updated_at`, `due_date` |
+| `linear_update_issue` | `issue`, and any of `state` (name), `assignee_email`, `priority` (0 none, 1 urgent … 4 low), `labels_add` [names], `due_date` (YYYY-MM-DD) | `identifier`, `url`, `title`, `state` |
+| `linear_comment` | `issue`, `body` (markdown, ≤ 16000) | `identifier`, `url` (the comment's link) |
+| `trello_get_card` | `card` (card link `https://trello.com/c/…` or id) | `title`, `url`, `list`, `closed`, `due`, `due_complete`, `member_emails` (only emails Trello shows), `members` (names), `last_activity` |
+| `trello_update_card` | `card`, and any of `list` (name or id on the card's board), `members_add` [emails], `due` (ISO date or date-time), `labels_add` [names] | `title`, `url` |
+| `trello_comment` | `card`, `text` (≤ 16000) | `title`, `url` |
 
 Required arguments: `ask_docs` `question`; `search_docs` `query`; `read_document` `document_id`; `record_feedback`
 all three; `submit_correction` all but `author_name`; `linear_create_issue` `team`, `title`; `trello_create_card`
 `board`, `list`, `title`; `drive_create_file` `kind`, `name`; `drive_copy_file` `file_id`; `drive_move_file`
-`file_id`, `folder_id`.
+`file_id`, `folder_id`; `open_google_file` `url`; `drive_list_folder` `folder`; `comment_google_doc` `url`, `text`;
+`linear_get_issue`, `linear_update_issue` `issue`; `linear_comment` `issue`, `body`; `trello_get_card`,
+`trello_update_card` `card`; `trello_comment` `card`, `text`. The SMA-191 tools (the nine above from `open_google_file`
+on) also declare the optional `asker_slack_id` Zer0 injects, and refuse any argument they do not declare
+("… does not take status. It takes: …"), per the agent standard.
 
 Annotations: the read tools (`ask_docs`, `search_docs`, `read_document`, `linear_list_teams`,
-`trello_list_boards`) have `readOnlyHint: true`. Every other tool has `readOnlyHint: false`,
+`trello_list_boards`, `gmail_list_attachments`, `open_google_file`, `drive_list_folder`, `linear_get_issue`,
+`trello_get_card`) have `readOnlyHint: true`. Every other tool has `readOnlyHint: false`,
 `destructiveHint: false`, `idempotentHint: false`.
 
 - `ask_docs` runs tools0's full agent (search, read, verified quotes, approved corrections) and is logged as
@@ -101,10 +116,30 @@ Annotations: the read tools (`ask_docs`, `search_docs`, `read_document`, `linear
   Attachments over 25 MB are refused. `convert: true` turns Word, Excel, PowerPoint, OpenDocument, RTF, text and CSV
   files into a Google Doc, Sheet or Slides (the result's `mime_type` says which); a file of another kind is refused.
 
+- **Google files by link, as the person** (SMA-191). `open_google_file`, `drive_list_folder` and
+  `comment_google_doc` call Google only as the caller's verified Zer0 email through Workspace domain-wide delegation
+  (scope `drive`, already in the grant); with no delegation for that person they refuse with `no_access` and never
+  fall back to the connected account, so a person reaches only what their own Google account can. They open the link
+  directly, not tools0's index. Text: a Doc or Slides file is Drive's plain-text export, a Sheet Drive's workbook
+  export (every tab), a PDF, Office, text or HTML file its download; anything else (images, folders, …) is
+  `unsupported`; over 20 MB (or Drive's own export limit) `too_large`. Errors carry a code in
+  `structuredContent.error` (`no_access`, `not_found`, `unsupported`, `too_large`) next to a plain `message`.
+  `drive_list_folder` lists only direct children; `total` counts every match up to 10,000. The comment link is the
+  file's link with `disco=<comment_id>`. A comment with `quote` shows the quoted text; Drive does not anchor
+  API comments to a place in a Google Doc.
+- **Existing Linear issues and Trello cards** (SMA-191). The get tools are read-only; the update and comment tools
+  need editor. They use the tenant's connected Linear key and Trello token, so changes show as made by that account.
+  An update resolves every name (state, assignee, label, list, member) before writing anything: a name that matches
+  nothing changes nothing and the error lists what exists. Updates only add labels and members (never remove) and
+  never change a title or description. A missing issue or card is `isError` with `structuredContent.error`
+  `not_found`. A Trello due date given as a day is that day at 12:00 UTC.
+
 ## Not offered over MCP
 
-- Editing the content of an existing file, issue or card; renaming; deleting or trashing anything; changing
-  sharing or permissions. A Drive move only changes a file's folder.
+- Editing the content of an existing file, issue or card (a title, description or file text); renaming; deleting,
+  archiving or trashing anything; removing labels or members; changing sharing or permissions. A Drive move only
+  changes a file's folder; a Linear or Trello update only changes state, list, assignee, members, priority, labels
+  (added) and due date; a comment only adds a comment.
 - Uploading arbitrary files to Drive, except saving an attachment of the caller's own Gmail (C15), up to 25 MB.
   Otherwise only new Google Docs, Sheets, Slides and folders, and copies.
 - Streaming progress (Zer0 shows its own status).

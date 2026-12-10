@@ -7,7 +7,8 @@ import java.util.List;
 /**
  * The network edge to Trello. Every call takes the key and token explicitly, so they can be
  * tested before they are stored. Throws {@link com.tools0.source.SourceAccessException} when
- * Trello rejects them. Reads everything except {@link #createCard}, the only write tools0 makes.
+ * Trello rejects them. Its writes are {@link #createCard}, {@link #updateCard}, {@link #addMember},
+ * {@link #addLabel} and {@link #comment}; everything else reads.
  */
 public interface TrelloClient {
 
@@ -43,6 +44,26 @@ public interface TrelloClient {
 
     record CreatedCard(String id, String url) {}
 
+    /** A member; {@code email} is null unless Trello shows it to the connected account. */
+    record Member(String id, String fullName, String username, String email) {}
+
+    record Label(String id, String name, String color) {}
+
+    /** One card as the MCP tools show it. {@code url} is the short link. */
+    record CardInfo(
+            String id,
+            String name,
+            String url,
+            String boardId,
+            String listId,
+            String listName,
+            boolean closed,
+            Instant due,
+            boolean dueComplete,
+            Instant lastActivity,
+            List<Member> members,
+            List<String> labelIds) {}
+
     Account me(String key, String token) throws IOException;
 
     /** The member's open boards. */
@@ -58,4 +79,26 @@ public interface TrelloClient {
 
     /** Creates a card at the top of a list. */
     CreatedCard createCard(String key, String token, String listId, String name, String desc) throws IOException;
+
+    /** A card by its id or short link (the part after /c/ in its URL). */
+    CardInfo card(String key, String token, String cardIdOrShortLink) throws IOException;
+
+    /** The members of a board, with their email where Trello shows it. */
+    List<Member> boardMembers(String key, String token, String boardId) throws IOException;
+
+    /** Trello's member search ({@code /search/members}) limited to one board; matches names, usernames and emails. */
+    List<Member> searchMembers(String key, String token, String query, String boardId) throws IOException;
+
+    /** The labels defined on a board. */
+    List<Label> boardLabels(String key, String token, String boardId) throws IOException;
+
+    /** Moves a card to a list and/or sets its due date (ISO 8601); a null argument is left as it is. */
+    void updateCard(String key, String token, String cardId, String listId, String due) throws IOException;
+
+    void addMember(String key, String token, String cardId, String memberId) throws IOException;
+
+    void addLabel(String key, String token, String cardId, String labelId) throws IOException;
+
+    /** Adds a comment to a card. */
+    void comment(String key, String token, String cardId, String text) throws IOException;
 }

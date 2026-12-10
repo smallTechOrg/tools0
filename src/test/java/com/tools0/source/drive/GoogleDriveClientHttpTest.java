@@ -148,6 +148,9 @@ class GoogleDriveClientHttpTest extends IntegrationTest {
             }
             respond(exchange, 200, answers.getOrDefault("PUT /upload-session", "{}"));
         });
+        // Exports and downloads (alt=media) may go to the "download" path of the API; answered like the rest.
+        google.createContext("/download/drive/v3/files", exchange -> answer(exchange,
+                form(exchange.getRequestURI().getRawQuery())));
         google.createContext("/drive/v3/drives", exchange -> respond(exchange, 200,
                 "{\"drives\": [{\"id\": \"0ACompany\", \"name\": \"Company\"}]}"));
         google.start();
@@ -637,6 +640,136 @@ class GoogleDriveClientHttpTest extends IntegrationTest {
     }
 
     /** A Drive file resource as a write returns it. */
+    // ---- SMA-191: reads and comments as the person asking ----
+
+    private static final String ASKER = "ina@example.com";
+
+    @Test
+    void describesReadsAndExportsAFileAsThePersonWithTheDelegatedToken() throws IOException {
+        FakeTokenSource tokens = new FakeTokenSource();
+        GoogleDriveClient asUser = delegatingClient(tokens);
+        answers.put("GET /drive/v3/files/doc1", """
+                {"id": "doc1", "name": "Pricing", "mimeType": "application/vnd.google-apps.document",
+                 "modifiedTime": "2026-12-01T09:00:00.000Z", "webViewLink": "https://docs.google.com/document/d/doc1/edit",
+                 "owners": [{"displayName": "Ina", "emailAddress": "ina@example.com"}]}""");
+        answers.put("GET /download/drive/v3/files/doc1/export", "Plans and prices");
+        answers.put("GET /download/drive/v3/files/pdf1", "%PDF-bytes");
+        authorizations.clear();
+
+        DriveFile file = asUser.describe(tenant.id(), "doc1", ASKER);
+        byte[] text = asUser.read(tenant.id(), "doc1", Optional.of("text/plain"), 1000, ASKER);
+        byte[] pdf = asUser.read(tenant.id(), "pdf1", Optional.empty(), 1000, ASKER);
+
+        assertThat(file.name()).isEqualTo("Pricing");
+        assertThat(file.ownerEmail()).isEqualTo("ina@example.com");
+        assertThat(file.modifiedTime()).isEqualTo(java.time.Instant.parse("2026-12-01T09:00:00Z"));
+        assertThat(calls.get(0).query()).containsEntry("supportsAllDrives", "true");
+        assertThat(calls.get(0).query().get("fields")).contains("owners(displayName, emailAddress)", "modifiedTime");
+        assertThat(new String(text, StandardCharsets.UTF_8)).isEqualTo("Plans and prices");
+        assertThat(calls.get(1).query()).containsEntry("mimeType", "text/plain");
+        assertThat(new String(pdf, StandardCharsets.UTF_8)).isEqualTo("%PDF-bytes");
+        assertThat(calls.get(2).query()).containsEntry("alt", "media");
+        assertThat(tokens.requests).containsExactly(ASKER + "|" + HttpGmailClient.DRIVE_SCOPE);
+        assertThat(authorizations).allMatch(a -> a.equals("Bearer tok-" + ASKER + "-1"));
+        assertThat(refreshTokens).isEmpty();
+
+        // More bytes than asked for: too large, whatever Drive sent.
+        assertThatThrownBy(() -> asUser.read(tenant.id(), "pdf1", Optional.empty(), 5, ASKER))
+                .isInstanceOf(DriveReadException.class)
+                .satisfies(e -> assertThat(((DriveReadException) e).code()).isEqualTo(DriveReadException.TOO_LARGE));
+    }
+
+    @Test
+    void listsAFoldersDirectChildrenWithANameFilterCountingAllMatches() throws IOException {
+        GoogleDriveClient asUser = delegatingClient(new FakeTokenSource());
+        String q = "'f1' in parents and trashed = false and name contains 'Ana\\'s'";
+        fileAnswers.put(q, """
+                {"nextPageToken": "p2", "files": [
+                  {"id": "a", "name": "Ana's plan", "mimeType": "application/vnd.google-apps.document",
+                   "webViewLink": "https://docs.google.com/document/d/a/edit",
+                   "owners": [{"emailAddress": "ana@example.com"}]},
+                  {"id": "b", "name": "Ana's sheet", "mimeType": "application/vnd.google-apps.spreadsheet"}]}""");
+        fileAnswers.put(q + "|p2", """
+                {"files": [{"id": "c", "name": "Ana's notes.pdf", "mimeType": "application/pdf"}]}""");
+
+        DriveClient.Children children = asUser.listChildren(tenant.id(), "f1", Optional.of("Ana's"), 2, ASKER);
+
+        assertThat(children.files()).extracting(DriveFile::id).containsExactly("a", "b");
+        assertThat(children.files().get(0).ownerEmail()).isEqualTo("ana@example.com");
+        assertThat(children.total()).isEqualTo(3);
+        assertThat(children.truncated()).isTrue();
+        assertThat(fileQueries.get(0)).containsEntry("orderBy", "folder,name").containsEntry("supportsAllDrives", "true")
+                .containsEntry("includeItemsFromAllDrives", "true");
+
+        DriveClient.Children all = asUser.listChildren(tenant.id(), "f1", Optional.of("Ana's"), 50, ASKER);
+        assertThat(all.total()).isEqualTo(3);
+        assertThat(all.truncated()).isFalse();
+    }
+
+    @Test
+    void addsACommentWithAQuoteAsThePerson() throws IOException {
+        GoogleDriveClient asUser = delegatingClient(new FakeTokenSource());
+        answers.put("POST /drive/v3/files/doc1/comments", "{\"id\": \"AAAAc1\"}");
+
+        String id = asUser.addComment(tenant.id(), "doc1", "Q3 numbers are out of date", Optional.of("Q3 revenue"),
+                ASKER);
+
+        assertThat(id).isEqualTo("AAAAc1");
+        Call call = calls.get(0);
+        assertThat(call.query()).containsEntry("fields", "id");
+        JsonObject body = json(call.body());
+        assertThat(body.get("content").getAsString()).isEqualTo("Q3 numbers are out of date");
+        assertThat(body.getAsJsonObject("quotedFileContent").get("value").getAsString()).isEqualTo("Q3 revenue");
+        assertThat(body.getAsJsonObject("quotedFileContent").get("mimeType").getAsString()).isEqualTo("text/plain");
+
+        asUser.addComment(tenant.id(), "doc1", "No quote", Optional.empty(), ASKER);
+        assertThat(json(calls.get(1).body()).has("quotedFileContent")).isFalse();
+    }
+
+    @Test
+    void readRefusalsBecomeCodesThePersonCanActOn() {
+        GoogleDriveClient asUser = delegatingClient(new FakeTokenSource());
+        refuse("GET /drive/v3/files/gone", 404, """
+                {"error": {"code": 404, "errors": [{"reason": "notFound"}]}}""");
+        refuse("GET /download/drive/v3/files/big/export", 403, """
+                {"error": {"code": 403, "errors": [{"reason": "exportSizeLimitExceeded"}]}}""");
+        refuse("GET /download/drive/v3/files/bin/export", 403, """
+                {"error": {"code": 403, "errors": [{"reason": "fileNotExportable"}]}}""");
+        refuse("POST /drive/v3/files/doc1/comments", 403, """
+                {"error": {"code": 403, "errors": [{"reason": "insufficientFilePermissions"}]}}""");
+        refuse("GET /drive/v3/files/denied", 401, "{\"error\": {\"code\": 401}}");
+        refuse("GET /drive/v3/files/odd", 400, """
+                {"error": {"code": 400, "errors": [{"reason": "invalidParameter"}]}}""");
+
+        assertThat(code(() -> asUser.describe(tenant.id(), "gone", ASKER))).isEqualTo(DriveReadException.NOT_FOUND);
+        assertThat(code(() -> asUser.read(tenant.id(), "big", Optional.of("text/plain"), 1000, ASKER)))
+                .isEqualTo(DriveReadException.TOO_LARGE);
+        assertThat(code(() -> asUser.read(tenant.id(), "bin", Optional.of("text/plain"), 1000, ASKER)))
+                .isEqualTo(DriveReadException.UNSUPPORTED);
+        assertThatThrownBy(() -> asUser.addComment(tenant.id(), "doc1", "x", Optional.empty(), ASKER))
+                .isInstanceOf(DriveReadException.class).hasMessage(GoogleDriveClient.COMMENT_NO_ACCESS_MESSAGE);
+        assertThatThrownBy(() -> asUser.describe(tenant.id(), "denied", ASKER))
+                .isInstanceOf(SourceAccessException.class).hasMessage(GoogleDriveClient.DELEGATION_DENIED_MESSAGE);
+        assertThatThrownBy(() -> asUser.describe(tenant.id(), "odd", ASKER))
+                .isExactlyInstanceOf(IOException.class)
+                .hasMessage(GoogleDriveClient.NOT_ACCEPTED_PREFIX + "invalidParameter");
+    }
+
+    private interface Throwing {
+        void run() throws IOException;
+    }
+
+    private static String code(Throwing call) {
+        try {
+            call.run();
+        } catch (DriveReadException e) {
+            return e.code();
+        } catch (IOException e) {
+            return "other: " + e;
+        }
+        return "none";
+    }
+
     private static String item(String id, String name, String mimeType, String... parents) {
         JsonObject f = new JsonObject();
         f.addProperty("id", id);

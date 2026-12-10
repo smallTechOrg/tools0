@@ -81,6 +81,39 @@ public interface DriveClient {
     DriveItem uploadFile(long tenantId, String name, String mediaType, byte[] content, Optional<String> convertTo,
                          Optional<String> parentId, Optional<String> actAs) throws IOException;
 
+    /** One page of a folder's direct children: at most the limit asked for, with the count of all of them. */
+    record Children(List<DriveFile> files, int total, boolean truncated) {}
+
+    /**
+     * One file's metadata, read as {@code actAs} (domain-wide delegation; there is no fallback to the connected
+     * account, so a person only ever sees what their own Google account can). Throws {@link DriveReadException}
+     * ({@code not_found}, {@code no_access}) when Drive refuses.
+     */
+    DriveFile describe(long tenantId, String fileId, String actAs) throws IOException;
+
+    /**
+     * A file's bytes as {@code actAs}: exported as {@code exportAs} when given (Google Docs, Sheets, Slides), else
+     * downloaded as stored. More than {@code maxBytes}: {@link DriveReadException} {@code too_large}, as is Drive's
+     * own export size limit.
+     */
+    byte[] read(long tenantId, String fileId, Optional<String> exportAs, long maxBytes, String actAs)
+            throws IOException;
+
+    /**
+     * The direct children (files and folders, not trashed) of a folder as {@code actAs}, folders first, then by name.
+     * {@code nameContains}: only names containing it (Drive's {@code name contains}). At most {@code limit} come
+     * back; {@code total} counts every match.
+     */
+    Children listChildren(long tenantId, String folderId, Optional<String> nameContains, int limit, String actAs)
+            throws IOException;
+
+    /**
+     * Adds a comment to a file as {@code actAs}; {@code quote}, when given, is the text it is about. Returns the new
+     * comment's id. Throws {@link DriveReadException} {@code no_access} when the person may not comment.
+     */
+    String addComment(long tenantId, String fileId, String text, Optional<String> quote, String actAs)
+            throws IOException;
+
     /** {@link #createFile} as the connected account. */
     default DriveItem createFile(long tenantId, String name, String mimeType, Optional<String> parentId,
                                  Optional<DocText> docText) throws IOException {

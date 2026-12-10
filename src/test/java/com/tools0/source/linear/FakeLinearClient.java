@@ -46,6 +46,12 @@ public class FakeLinearClient implements LinearClient {
         createFailure = null;
         createResult = new Created("ENG-99", "https://linear.app/acme/issue/ENG-99");
         acceptedKey = null;
+        issueInfos.clear();
+        statesByTeam.clear();
+        userIds.clear();
+        labelsByTeam.clear();
+        updates.clear();
+        comments.clear();
     }
 
     private void check(String apiKey) throws IOException {
@@ -103,6 +109,68 @@ public class FakeLinearClient implements LinearClient {
             throw createFailure;
         }
         return createResult;
+    }
+
+    /** Issues {@link #issue(String, String)} finds, by identifier. */
+    public final Map<String, IssueInfo> issueInfos = new LinkedHashMap<>();
+    public final Map<String, List<WorkflowState>> statesByTeam = new LinkedHashMap<>();
+    public final Map<String, String> userIds = new LinkedHashMap<>();
+    public final Map<String, List<Label>> labelsByTeam = new LinkedHashMap<>();
+    public record UpdateCall(String apiKey, String issueId, IssueChange change) {}
+    public record CommentCall(String apiKey, String issueId, String body) {}
+    public final List<UpdateCall> updates = new CopyOnWriteArrayList<>();
+    public final List<CommentCall> comments = new CopyOnWriteArrayList<>();
+
+    @Override
+    public java.util.Optional<IssueInfo> issue(String apiKey, String identifier) throws IOException {
+        check(apiKey);
+        return java.util.Optional.ofNullable(issueInfos.get(identifier));
+    }
+
+    @Override
+    public List<WorkflowState> states(String apiKey, String teamId) throws IOException {
+        check(apiKey);
+        return List.copyOf(statesByTeam.getOrDefault(teamId, List.of()));
+    }
+
+    @Override
+    public java.util.Optional<String> userIdByEmail(String apiKey, String email) throws IOException {
+        check(apiKey);
+        return java.util.Optional.ofNullable(userIds.get(email.toLowerCase()));
+    }
+
+    @Override
+    public List<Label> labels(String apiKey, String teamId) throws IOException {
+        check(apiKey);
+        return List.copyOf(labelsByTeam.getOrDefault(teamId, List.of()));
+    }
+
+    @Override
+    public IssueInfo updateIssue(String apiKey, String issueId, IssueChange change) throws IOException {
+        keysSeen.add(apiKey);
+        updates.add(new UpdateCall(apiKey, issueId, change));
+        IssueInfo before = issueInfos.values().stream().filter(i -> i.id().equals(issueId)).findFirst()
+                .orElseThrow(() -> new IOException("Linear returned an error: Entity not found"));
+        String state = before.state();
+        String type = before.stateType();
+        if (change.stateId() != null) {
+            WorkflowState s = statesByTeam.getOrDefault(before.teamId(), List.of()).stream()
+                    .filter(x -> x.id().equals(change.stateId())).findFirst().orElseThrow();
+            state = s.name();
+            type = s.type();
+        }
+        IssueInfo after = new IssueInfo(before.id(), before.identifier(), before.title(), before.url(), state, type,
+                before.assigneeEmail(), Instant.now(), change.dueDate() != null ? change.dueDate() : before.dueDate(),
+                before.teamId());
+        issueInfos.put(after.identifier(), after);
+        return after;
+    }
+
+    @Override
+    public String comment(String apiKey, String issueId, String body) throws IOException {
+        keysSeen.add(apiKey);
+        comments.add(new CommentCall(apiKey, issueId, body));
+        return "https://linear.app/acme/issue/ENG-12#comment-" + comments.size();
     }
 
     /** An issue with plain defaults; use the record's wither-free constructor for anything special. */
