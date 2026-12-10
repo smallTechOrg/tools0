@@ -261,10 +261,15 @@ it.
 With this, tools0 acts **as the person asking** instead of as one connected account: a Drive file shared only with
 them can be copied, and what they create is theirs. Gmail can also be read without each company making a key.
 
-**Operator, once per deployment.** In Google Cloud make a service account (no roles) and create a JSON key; enable the
-**Drive API**, **Gmail API** and **Admin SDK API** in its project. Put the whole key file in
-`TOOLS0_GOOGLE_DELEGATION_KEY` (hosted: Secret Manager secret `tools0-google-delegation-key`, which `deploy/deploy.sh`
-attaches when it has an enabled version). Companies never see or make this key.
+**Operator, once per deployment.** tools0's service account has **no key** (the organisation forbids creating them).
+In Google Cloud make a service account (for example `tools0-workspace`) with no project roles, and give tools0's runtime
+service account (`tools0-run` on Cloud Run) the **Service Account Token Creator** role
+(`roles/iam.serviceAccountTokenCreator`) on it. Enable the **IAM Credentials**, **Admin SDK**, **Google Drive** and
+**Gmail** APIs in the project. Then set two plain environment variables (not secrets):
+`TOOLS0_GOOGLE_DELEGATION_SERVICE_ACCOUNT` (its email) and `TOOLS0_GOOGLE_DELEGATION_CLIENT_ID` (its numeric unique ID,
+the Client ID companies authorise). tools0 signs a JWT as it through the IAM Credentials API (`signJwt`) with its runtime
+credentials and exchanges it for a token that acts as the person. Locally there are no such credentials: use a key of your
+own under Gmail instead. If signing is refused the Sources page says it is a tools0 server setting.
 
 **Each company's Google Workspace admin, on the Sources page** (section *Google Workspace access*): open
 *Admin console → Security → API controls → Domain-wide delegation → Add new*, paste the **client ID** shown on the page

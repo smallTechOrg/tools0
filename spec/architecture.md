@@ -325,8 +325,15 @@ spec/roadmap.md, Phase 8.
 Behaviour is C14. One place decides which service account key acts and whom it may act as:
 
 - **Key resolution.** `GmailConnection.keyJson(tenantId)`: the tenant's own pasted key (`source_credential` of the
-  `GMAIL` source) if stored, else tools0's own key from `tools0.google.delegation-key`
-  (`TOOLS0_GOOGLE_DELEGATION_KEY`, parsed with `GmailKey.parse`, never logged or shown). `usesOwnKey`,
+  `GMAIL` source) if stored, else tools0's own keyless service account from `tools0.google.delegation-service-account`
+  and `tools0.google.delegation-client-id` (`TOOLS0_GOOGLE_DELEGATION_SERVICE_ACCOUNT`, `TOOLS0_GOOGLE_DELEGATION_CLIENT_ID`;
+  plain env vars). For it `keyJson` returns `GmailKey.KEYLESS_PREFIX + email`, which is not a key: `GoogleTokenSource`
+  sees the prefix and signs through Google instead (`JwtSigner`, real one `IamJwtSigner`: `POST
+  iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/{SA}:signJwt` with the runtime's Application Default
+  Credentials, scope cloud-platform; then the signed JWT goes to `https://oauth2.googleapis.com/token`, grant type
+  jwt-bearer). A refused `signJwt` is `OperatorSetupException`. Infrastructure: the service account has no project
+  roles; the runtime account has `roles/iam.serviceAccountTokenCreator` on it; IAM Credentials, Admin SDK, Drive and
+  Gmail APIs are enabled. `usesOwnKey`,
   `effectiveAccount`, `hasAccess` (own key, or tools0's key plus at least one verified domain) and `accessSourceId`
   (the Gmail source id when `hasAccess`) are the checks Gmail sync, status and the Sources page use.
 - **Domains.** `GmailConnection.domains/setDomains/onVerifiedDomain/mayActAs`: verified domains live in
@@ -343,8 +350,8 @@ Behaviour is C14. One place decides which service account key acts and whom it m
 - **Errors.** `GoogleTokenSource.refused(subject, scope, e)` names the Drive scope when Google answers
   `unauthorized_client` for it (`GoogleTokenSource.driveDelegation`); `translateWrite(e, delegated)` words 401, 403 and
   404 for a delegated call.
-- **Config.** `tools0.google.delegation-key`; Secret Manager `tools0-google-delegation-key`, an optional secret in
-  `deploy/deploy.sh`.
+- **Config.** `tools0.google.delegation-service-account` and `tools0.google.delegation-client-id`: optional plain
+  environment variables in `deploy/deploy.sh`. No secret.
 
 ## Hosting
 

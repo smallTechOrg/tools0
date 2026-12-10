@@ -23,7 +23,7 @@ class WorkspaceUnavailablePageTest extends IntegrationTest {
     void theSectionExplainsThereIsNoServiceAccountAndDelegationIsOff() throws Exception {
         String html = mvc.perform(get("/admin/sources")).andReturn().getResponse().getContentAsString();
 
-        assertThat(html).contains("id=\"workspace-unavailable\"", "TOOLS0_GOOGLE_DELEGATION_KEY")
+        assertThat(html).contains("id=\"workspace-unavailable\"", "TOOLS0_GOOGLE_DELEGATION_SERVICE_ACCOUNT")
                 .doesNotContain("id=\"workspace-client-id\"");
         assertThat(delegation.active(tenant.id())).isFalse();
     }

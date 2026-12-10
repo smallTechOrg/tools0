@@ -105,9 +105,11 @@ tools0:
     # OAuth client an admin signs in through on the Sources page.
     oauth-client-id: ${TOOLS0_GOOGLE_OAUTH_CLIENT_ID:}
     oauth-client-secret: ${TOOLS0_GOOGLE_OAUTH_CLIENT_SECRET:}
-    # tools0's own service account (the JSON key) for Workspace domain-wide delegation. Optional; a tenant may
-    # instead paste a key of its own. Hosted: Secret Manager secret tools0-google-delegation-key.
-    delegation-key: ${TOOLS0_GOOGLE_DELEGATION_KEY:}
+    # tools0's own KEYLESS service account for Workspace domain-wide delegation (no key exists; tools0 signs as it
+    # through the IAM Credentials API with its runtime credentials). Optional; a tenant may instead paste a key of
+    # its own. Both are plain values, not secrets.
+    delegation-service-account: ${TOOLS0_GOOGLE_DELEGATION_SERVICE_ACCOUNT:}
+    delegation-client-id: ${TOOLS0_GOOGLE_DELEGATION_CLIENT_ID:}
   proactive:
     # Most unprompted repeat-question answers per channel per hour (only in channels an admin opted in).
     max-per-hour: ${TOOLS0_PROACTIVE_MAX_PER_HOUR:3}

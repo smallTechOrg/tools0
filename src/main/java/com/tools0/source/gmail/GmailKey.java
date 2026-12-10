@@ -19,6 +19,11 @@ public record GmailKey(String email, String clientId) {
     private static final int MAX_FIELD_CHARS = 500;
     /** The only place a stored key may ever ask for a token. A key naming another host is refused. */
     static final String TOKEN_URI = "https://oauth2.googleapis.com/token";
+    /**
+     * What {@code GmailConnection.keyJson} returns for tools0's own keyless service account: this prefix and its email.
+     * Not a key; {@link GoogleTokenSource} signs through Google instead.
+     */
+    public static final String KEYLESS_PREFIX = "tools0-keyless:";
     private static final Gson GSON = new Gson();
 
     /**

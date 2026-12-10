@@ -9,7 +9,7 @@
   <div class="card pad" th:if="${p.state == 'unavailable'}" id="workspace-unavailable">
     <p><b>Acting as people in your Google Workspace is not set up.</b></p>
     <p>tools0 has no service account of its own on this server. Ask the person who runs tools0 to set
-      <code>TOOLS0_GOOGLE_DELEGATION_KEY</code>, or use your own service account under Gmail below. Until then Drive
+      <code>TOOLS0_GOOGLE_DELEGATION_SERVICE_ACCOUNT</code> and <code>TOOLS0_GOOGLE_DELEGATION_CLIENT_ID</code>, or use your own service account under Gmail below. Until then Drive
       changes are made as the Google account connected under Google Drive.</p>
   </div>
 
