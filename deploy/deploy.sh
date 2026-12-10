@@ -123,7 +123,10 @@ FIXED_ENV=("TOOLS0_DATABASE_URL=jdbc:postgresql://$DB_HOST:5432/$DB_NAME?sslmode
   "TOOLS0_VERSION=$VERSION")
 # Defaults for optional values that are not set at all.
 DEFAULT_ENV=("TOOLS0_TENANT_SLUG=smalltech" "TOOLS0_TENANT_NAME=smallTech" "TOOLS0_MONTHLY_BUDGET_USD=100"
-  "TOOLS0_DB_POOL_MAX=5")
+  "TOOLS0_DB_POOL_MAX=5"
+  # tools0's keyless Workspace delegation service account (infra: no key, tools0-run has Token Creator on it).
+  "TOOLS0_GOOGLE_DELEGATION_SERVICE_ACCOUNT=tools0-workspace@ai-agent-boilerplate0.iam.gserviceaccount.com"
+  "TOOLS0_GOOGLE_DELEGATION_CLIENT_ID=102572321516504592870")
 
 ENVFILE="<env-file>"
 make_env_file() {  # apply only: a 0600 JSON file of NAME->value read from the environment; deleted on exit
