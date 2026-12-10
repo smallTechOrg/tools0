@@ -76,3 +76,11 @@ Run started: 2026-11-17 01:24 IST.
 - **Start 2026-12-10.** Capability add on branch `sai/sma-180-add-support-for-document-write-operations-clone`
   (user-chosen name, not the harness `feature/<slug>-<ts>` pattern; PR base = main). Flow: spec-writer →
   two code-generator slices ((a) Drive client + OAuth scope, (b) MCP DriveActions + gate) → qa-auditor.
+- **Rate limit killed both code slices mid-run (5-hour limit, HTTP 429).** Neither generator had saved
+  any files, so nothing was lost but the time. → Re-ran both slices once the limit reset. Lesson: a long
+  build can run past the plan's usage window. Commit the spec early (done here) so a restart only redoes code.
+- **Parallel slices shared one test database.** Both generators, and another checkout
+  (`tools0-standard`), ran surefire against `tools0_test` at the same time. Each truncated the others'
+  tables, which showed up as random 401s, foreign-key errors and nulls. → Slice b used its own database
+  (`createdb tools0_test_sliceb` + `TOOLS0_TEST_DATABASE_URL`). Lesson: give each parallel slice its own
+  test database, and run the final gate alone.

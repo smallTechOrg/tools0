@@ -103,9 +103,16 @@ OAuth client, created once:
    **Connect Google Drive** and sign in. Pick the folders to index from My Drive, Shared
    with me or your shared drives, then click **Sync now**.
 
-tools0 gets read-only access and indexes only the folders you pick, including everything
-inside them. Nothing is indexed until you pick a folder. You can change the folders,
-reconnect or disconnect on the same page at any time.
+tools0 asks Google for the full Drive scope (`https://www.googleapis.com/auth/drive`) so that Zer0 can create, copy
+and move files through the MCP Drive tools (`drive_create_file`, `drive_copy_file`, `drive_move_file`; editors
+and admins only). Syncing only reads, and tools0 never edits, renames, deletes or re-shares an existing file. It
+indexes only the folders you pick, including everything inside them. Nothing is indexed until you pick a folder.
+You can change the folders, reconnect or disconnect on the same page at any time.
+
+**Reconnect once for Drive writes.** A company that connected Drive before this change holds a read-only grant
+(`drive.readonly`). Its syncs and answers keep working, but the Drive write tools answer "Google Drive is connected
+read-only. An admin must reconnect Google on the Sources page to enable Drive writes." An admin clicks **Connect
+Google Drive** again on the Sources page once; the folder selection is kept.
 
 Indexed types: Google Docs, Sheets and Slides, PDFs, and plain text, Markdown and CSV
 files. tools0 syncs at startup and every 15 minutes.
@@ -402,7 +409,7 @@ own docs, run it as a distributed Slack app:
    (its admins can still sign in but only see a "suspended" page; set `'ACTIVE'` to lift it).
 7. **Google Drive caveat.** All companies connect Google Drive through the one Google OAuth client you configured
    (`TOOLS0_GOOGLE_OAUTH_CLIENT_ID`). For other companies' admins to sign in with it, that client must be set up as
-   an **External** app and pass Google's OAuth verification (Drive read-only is a restricted scope). With an
+   an **External** app and pass Google's OAuth verification (the `drive` scope is a restricted scope). With an
    **Internal** client only people in your own Google Workspace domain can connect Drive. Linear, Trello, Grain and
    Figma are connected with each company's own keys and are unaffected.
 8. **Isolation.** Every table carries the company's id, every query filters on it, and the database refuses a row

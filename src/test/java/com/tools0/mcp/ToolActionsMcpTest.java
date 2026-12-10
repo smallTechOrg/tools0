@@ -92,7 +92,18 @@ class ToolActionsMcpTest extends IntegrationTest {
         assertThat(readOnly).containsEntry("ask_docs", true).containsEntry("search_docs", true)
                 .containsEntry("read_document", true).containsEntry("linear_list_teams", true)
                 .containsEntry("trello_list_boards", true).containsEntry("linear_create_issue", false)
-                .containsEntry("trello_create_card", false).containsEntry("record_feedback", false);
+                .containsEntry("trello_create_card", false).containsEntry("record_feedback", false)
+                .containsEntry("drive_create_file", false).containsEntry("drive_copy_file", false)
+                .containsEntry("drive_move_file", false);
+
+        // Changing tools are not destructive: none of them edits, deletes or trashes anything.
+        tools.forEach(t -> {
+            JsonObject annotations = t.getAsJsonObject().getAsJsonObject("annotations");
+            if (!annotations.get("readOnlyHint").getAsBoolean()) {
+                assertThat(annotations.get("destructiveHint").getAsBoolean())
+                        .as(t.getAsJsonObject().get("name").getAsString()).isFalse();
+            }
+        });
     }
 
     @Test

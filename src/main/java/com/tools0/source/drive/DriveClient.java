@@ -3,17 +3,27 @@ package com.tools0.source.drive;
 import com.tools0.source.Folder;
 import java.io.IOException;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * The network edge to Google Drive, acting as the Google account the tenant's admin
  * connected. Tests substitute a fake. Every method throws
  * {@link com.tools0.source.SourceAccessException} when Drive is not connected or Google
- * rejects the stored grant.
+ * rejects the stored grant; the write methods also when the grant is read-only
+ * ({@link GoogleDriveClient#WRITE_SCOPE_MESSAGE}).
  */
 public interface DriveClient {
 
     /** The parent id that means the top of the connected account's My Drive. */
     String MY_DRIVE = "root";
+
+    /** Media type of plain text a new Google Doc starts with. */
+    String PLAIN_TEXT = "text/plain";
+    /** Media type of markdown a new Google Doc starts with. */
+    String MARKDOWN = "text/markdown";
+
+    /** Text a new Google Doc starts with. mediaType is PLAIN_TEXT or MARKDOWN; Drive converts it into the Doc. */
+    record DocText(String mediaType, String text) {}
 
     /**
      * Every non-trashed file under the given folders, recursively. An id may also be a
@@ -42,4 +52,19 @@ public interface DriveClient {
      * {@code cap} is reached and returns {@code cap}.
      */
     int countIndexableFiles(long tenantId, String folderId, int cap) throws IOException;
+
+    /**
+     * Creates a Google Doc, Sheet, Slides file or folder. mimeType is DriveText.GOOGLE_DOC, GOOGLE_SHEET,
+     * GOOGLE_SLIDES or FOLDER (anything else: IllegalArgumentException). parentId empty: the top of My Drive.
+     * docText only with GOOGLE_DOC (else IllegalArgumentException).
+     */
+    DriveItem createFile(long tenantId, String name, String mimeType, Optional<String> parentId,
+                         Optional<DocText> docText) throws IOException;
+
+    /** Copies one file. newName empty: Drive's default name. parentId empty: the original's folder. */
+    DriveItem copyFile(long tenantId, String fileId, Optional<String> newName, Optional<String> parentId)
+            throws IOException;
+
+    /** Moves a file or folder into newParentId, out of all its current folders. Returns the moved item. */
+    DriveItem moveFile(long tenantId, String fileId, String newParentId) throws IOException;
 }

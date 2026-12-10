@@ -5,6 +5,9 @@ import java.io.IOException;
 /** The network edge to Google's OAuth endpoints. Tests substitute a fake. */
 public interface GoogleOAuth {
 
+    /** Full Drive access: read, and the create, copy and move tools (C13). The scope tools0 asks for. */
+    String DRIVE_SCOPE = "https://www.googleapis.com/auth/drive";
+    /** What tenants connected before SMA-180 granted: reading only. */
     String DRIVE_READONLY_SCOPE = "https://www.googleapis.com/auth/drive.readonly";
 
     /**
@@ -16,8 +19,18 @@ public interface GoogleOAuth {
      */
     record Grant(String refreshToken, String accountEmail, String scope) {
 
+        /** True for {@code drive} or {@code drive.readonly}. */
         public boolean canReadDrive() {
-            return scope != null && (" " + scope + " ").contains(" " + DRIVE_READONLY_SCOPE + " ");
+            return has(DRIVE_SCOPE) || has(DRIVE_READONLY_SCOPE);
+        }
+
+        /** True only for {@code drive}. */
+        public boolean canWriteDrive() {
+            return has(DRIVE_SCOPE);
+        }
+
+        private boolean has(String wanted) {
+            return scope != null && (" " + scope + " ").contains(" " + wanted + " ");
         }
 
         /** Never prints the token. */

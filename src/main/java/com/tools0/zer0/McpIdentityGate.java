@@ -31,7 +31,10 @@ public class McpIdentityGate {
     /** Changing tools (they create something outside tools0) need editor; everything else viewer. */
     static final Map<String, Role> REQUIRED = Map.of(
             "linear_create_issue", Role.EDITOR,
-            "trello_create_card", Role.EDITOR);
+            "trello_create_card", Role.EDITOR,
+            "drive_create_file", Role.EDITOR,
+            "drive_copy_file", Role.EDITOR,
+            "drive_move_file", Role.EDITOR);
 
     /** The outcome: allowed (with the identity, if any) or refused with a plain reason. */
     public record Decision(boolean allowed, Identity identity, String reason) {

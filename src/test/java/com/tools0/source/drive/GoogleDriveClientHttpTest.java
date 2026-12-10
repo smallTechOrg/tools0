@@ -10,6 +10,8 @@ import com.tools0.source.Folder;
 import com.tools0.source.SourceAccessException;
 import com.tools0.source.SourceCredentialRepository;
 import com.tools0.source.SourceRepository;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
@@ -22,6 +24,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -60,6 +63,15 @@ class GoogleDriveClientHttpTest extends IntegrationTest {
     boolean grantRevoked;
     boolean apiSays401;
 
+    /** One request to Drive other than files.list. {@code method} honours X-HTTP-Method-Override. */
+    record Call(String method, String path, Map<String, String> query, String contentType, String body) {}
+
+    /** Every write, get and upload request, in order. */
+    final List<Call> calls = new ArrayList<>();
+    /** Answers by method and path ("PATCH /drive/v3/files/f1"); otherwise 200 with {@link #item}. */
+    final Map<String, String> answers = new LinkedHashMap<>();
+    final Map<String, Integer> statuses = new LinkedHashMap<>();
+
     @BeforeEach
     void start() throws IOException {
         google = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
@@ -83,10 +95,17 @@ class GoogleDriveClientHttpTest extends IntegrationTest {
                 return;
             }
             Map<String, String> query = form(exchange.getRequestURI().getRawQuery());
+            if (!exchange.getRequestMethod().equals("GET")
+                    || !exchange.getRequestURI().getPath().equals("/drive/v3/files")) {
+                answer(exchange, query);
+                return;
+            }
             fileQueries.add(query);
             String key = query.get("q") + (query.containsKey("pageToken") ? "|" + query.get("pageToken") : "");
             respond(exchange, 200, fileAnswers.getOrDefault(key, "{\"files\": []}"));
         });
+        google.createContext("/upload/drive/v3/files", exchange -> answer(exchange,
+                form(exchange.getRequestURI().getRawQuery())));
         google.createContext("/drive/v3/drives", exchange -> respond(exchange, 200,
                 "{\"drives\": [{\"id\": \"0ACompany\", \"name\": \"Company\"}]}"));
         google.start();
@@ -236,6 +255,284 @@ class GoogleDriveClientHttpTest extends IntegrationTest {
         assertThatThrownBy(() -> client.listFiles(tenant.id(), List.of("top")))
                 .isInstanceOf(SourceAccessException.class).hasMessage(GoogleDriveClient.NOT_CONNECTED_MESSAGE);
         assertThat(fileQueries).hasSize(callsBefore);
+    }
+
+    // ---- Writes (SMA-180) ----
+
+    private static final String ITEM_FIELDS = "id, name, mimeType, webViewLink, parents";
+
+    @Test
+    void createsAFolderSheetOrSlidesWithMetadataOnlyInAnySharedDrive() throws IOException {
+        answers.put("POST /drive/v3/files", item("new1", "Plans", DriveText.FOLDER, "hr"));
+
+        DriveItem folder = client.createFile(tenant.id(), "Plans", DriveText.FOLDER, Optional.of("hr"),
+                Optional.empty());
+
+        assertThat(folder).isEqualTo(new DriveItem("new1", "Plans", DriveText.FOLDER,
+                "https://drive.example/new1", List.of("hr")));
+        Call call = calls.get(0);
+        assertThat(call.method()).isEqualTo("POST");
+        assertThat(call.path()).isEqualTo("/drive/v3/files");
+        assertThat(call.query()).containsEntry("supportsAllDrives", "true").containsEntry("fields", ITEM_FIELDS)
+                .doesNotContainKey("uploadType");
+        JsonObject body = json(call.body());
+        assertThat(body.get("name").getAsString()).isEqualTo("Plans");
+        assertThat(body.get("mimeType").getAsString()).isEqualTo(DriveText.FOLDER);
+        assertThat(body.getAsJsonArray("parents").get(0).getAsString()).isEqualTo("hr");
+
+        // No folder given: no parents sent, so Drive puts it at the top of My Drive.
+        client.createFile(tenant.id(), "Budget", DriveText.GOOGLE_SHEET, Optional.empty(), Optional.empty());
+        client.createFile(tenant.id(), "Deck", DriveText.GOOGLE_SLIDES, Optional.of("0ACompany"), Optional.empty());
+        JsonObject sheet = json(calls.get(1).body());
+        assertThat(sheet.get("mimeType").getAsString()).isEqualTo(DriveText.GOOGLE_SHEET);
+        assertThat(sheet.has("parents")).isFalse();
+        assertThat(json(calls.get(2).body()).get("mimeType").getAsString()).isEqualTo(DriveText.GOOGLE_SLIDES);
+        assertThat(calls).allSatisfy(c -> assertThat(c.query()).containsEntry("supportsAllDrives", "true"));
+    }
+
+    @Test
+    void createsADocFromMarkdownInOneMultipartUpload() throws IOException {
+        answers.put("POST /upload/drive/v3/files", item("doc9", "Notes", DriveText.GOOGLE_DOC, "hr"));
+        String markdown = "# Hello ünïcode\n\n- one\n- two";
+
+        DriveItem doc = client.createFile(tenant.id(), "Notes", DriveText.GOOGLE_DOC, Optional.of("hr"),
+                Optional.of(new DriveClient.DocText(DriveClient.MARKDOWN, markdown)));
+
+        assertThat(doc.id()).isEqualTo("doc9");
+        assertThat(doc.parentIds()).containsExactly("hr");
+        assertThat(calls).hasSize(1);
+        Call call = calls.get(0);
+        assertThat(call.method()).isEqualTo("POST");
+        assertThat(call.path()).isEqualTo("/upload/drive/v3/files");
+        assertThat(call.query()).containsEntry("uploadType", "multipart")
+                .containsEntry("supportsAllDrives", "true").containsEntry("fields", ITEM_FIELDS);
+        assertThat(call.contentType()).startsWith("multipart/related");
+        // The metadata part asks for a Google Doc; the media part is the markdown, which Drive converts.
+        assertThat(call.body()).contains("\"mimeType\":\"" + DriveText.GOOGLE_DOC + "\"")
+                .contains("\"parents\":[\"hr\"]")
+                .containsPattern("(?i)content-type: text/markdown")
+                .contains(markdown);
+
+        answers.put("POST /upload/drive/v3/files", item("doc10", "Plain", DriveText.GOOGLE_DOC, "root"));
+        client.createFile(tenant.id(), "Plain", DriveText.GOOGLE_DOC, Optional.empty(),
+                Optional.of(new DriveClient.DocText(DriveClient.PLAIN_TEXT, "just text")));
+        assertThat(calls.get(1).body()).containsPattern("(?i)content-type: text/plain").contains("just text");
+    }
+
+    @Test
+    void createRefusesWhatItCannotMakeWithoutCallingDrive() {
+        assertThatThrownBy(() -> client.createFile(tenant.id(), "x", "application/pdf", Optional.empty(),
+                Optional.empty())).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> client.createFile(tenant.id(), "x", DriveText.GOOGLE_SHEET, Optional.empty(),
+                Optional.of(new DriveClient.DocText(DriveClient.PLAIN_TEXT, "a,b"))))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> client.createFile(tenant.id(), "x", DriveText.GOOGLE_DOC, Optional.empty(),
+                Optional.of(new DriveClient.DocText("text/html", "<b>x</b>"))))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(calls).isEmpty();
+    }
+
+    @Test
+    void copiesWithAnOptionalNewNameAndFolder() throws IOException {
+        answers.put("POST /drive/v3/files/doc1/copy", item("copy1", "Policy v2", DriveText.GOOGLE_DOC, "ops"));
+
+        DriveItem copy = client.copyFile(tenant.id(), "doc1", Optional.of("Policy v2"), Optional.of("ops"));
+
+        assertThat(copy).isEqualTo(new DriveItem("copy1", "Policy v2", DriveText.GOOGLE_DOC,
+                "https://drive.example/copy1", List.of("ops")));
+        Call call = calls.get(0);
+        assertThat(call.method()).isEqualTo("POST");
+        assertThat(call.query()).containsEntry("supportsAllDrives", "true").containsEntry("fields", ITEM_FIELDS);
+        JsonObject body = json(call.body());
+        assertThat(body.get("name").getAsString()).isEqualTo("Policy v2");
+        assertThat(body.getAsJsonArray("parents").get(0).getAsString()).isEqualTo("ops");
+
+        // Neither given: Drive names it and keeps it in the original's folder.
+        client.copyFile(tenant.id(), "doc1", Optional.empty(), Optional.empty());
+        assertThat(json(calls.get(1).body()).keySet()).isEmpty();
+    }
+
+    @Test
+    void movesOutOfEveryCurrentFolderIntoTheNewOne() throws IOException {
+        answers.put("GET /drive/v3/files/f1", item("f1", "Notes", DriveText.GOOGLE_DOC, "a", "b"));
+        answers.put("PATCH /drive/v3/files/f1", item("f1", "Notes", DriveText.GOOGLE_DOC, "c"));
+
+        DriveItem moved = client.moveFile(tenant.id(), "f1", "c");
+
+        assertThat(moved.id()).isEqualTo("f1");
+        assertThat(moved.name()).isEqualTo("Notes");
+        assertThat(moved.parentIds()).containsExactly("c");
+        assertThat(calls).extracting(Call::method).containsExactly("GET", "PATCH");
+        assertThat(calls.get(0).query()).containsEntry("supportsAllDrives", "true");
+        Call update = calls.get(1);
+        assertThat(update.path()).isEqualTo("/drive/v3/files/f1");
+        assertThat(update.query()).containsEntry("supportsAllDrives", "true")
+                .containsEntry("addParents", "c")
+                .containsEntry("removeParents", "a,b")
+                .containsEntry("fields", ITEM_FIELDS);
+        assertThat(json(update.body()).keySet()).isEmpty();
+    }
+
+    @Test
+    void movingIntoTheOnlyCurrentFolderSendsNoUpdate() throws IOException {
+        answers.put("GET /drive/v3/files/f1", item("f1", "Notes", DriveText.GOOGLE_DOC, "c"));
+
+        DriveItem moved = client.moveFile(tenant.id(), "f1", "c");
+
+        assertThat(moved.parentIds()).containsExactly("c");
+        assertThat(calls).extracting(Call::method).containsExactly("GET");
+    }
+
+    @Test
+    void movingToRootComparesWithMyDrivesRealId() throws IOException {
+        answers.put("GET /drive/v3/files/f1", item("f1", "Notes", DriveText.GOOGLE_DOC, "0AMyDrive"));
+        answers.put("GET /drive/v3/files/root", "{\"id\": \"0AMyDrive\"}");
+
+        client.moveFile(tenant.id(), "f1", DriveClient.MY_DRIVE);
+
+        // Already at the top of My Drive: the parent is not removed and re-added.
+        assertThat(calls).extracting(Call::path).containsExactly("/drive/v3/files/f1", "/drive/v3/files/root");
+
+        answers.put("GET /drive/v3/files/f2", item("f2", "Other", DriveText.GOOGLE_DOC, "hr"));
+        answers.put("PATCH /drive/v3/files/f2", item("f2", "Other", DriveText.GOOGLE_DOC, "0AMyDrive"));
+        client.moveFile(tenant.id(), "f2", DriveClient.MY_DRIVE);
+        assertThat(calls.get(calls.size() - 1).query()).containsEntry("addParents", "0AMyDrive")
+                .containsEntry("removeParents", "hr");
+    }
+
+    @Test
+    void anInsufficientScope403MeansTheGrantIsReadOnly() {
+        String scope403 = """
+                {"error": {"code": 403, "message": "Request had insufficient authentication scopes.",
+                  "errors": [{"message": "Insufficient Permission", "domain": "global",
+                              "reason": "insufficientPermissions"}],
+                  "status": "PERMISSION_DENIED",
+                  "details": [{"@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                               "reason": "ACCESS_TOKEN_SCOPE_INSUFFICIENT"}]}}
+                """;
+        refuse("POST /drive/v3/files", 403, scope403);
+        refuse("POST /upload/drive/v3/files", 403, scope403);
+        refuse("POST /drive/v3/files/doc1/copy", 403, scope403);
+        answers.put("GET /drive/v3/files/f1", item("f1", "Notes", DriveText.GOOGLE_DOC, "a"));
+        refuse("PATCH /drive/v3/files/f1", 403, scope403);
+
+        assertThatThrownBy(() -> client.createFile(tenant.id(), "x", DriveText.FOLDER, Optional.empty(),
+                Optional.empty()))
+                .isInstanceOf(SourceAccessException.class).hasMessage(GoogleDriveClient.WRITE_SCOPE_MESSAGE);
+        assertThatThrownBy(() -> client.createFile(tenant.id(), "x", DriveText.GOOGLE_DOC, Optional.empty(),
+                Optional.of(new DriveClient.DocText(DriveClient.PLAIN_TEXT, "t"))))
+                .isInstanceOf(SourceAccessException.class).hasMessage(GoogleDriveClient.WRITE_SCOPE_MESSAGE);
+        assertThatThrownBy(() -> client.copyFile(tenant.id(), "doc1", Optional.empty(), Optional.empty()))
+                .isInstanceOf(SourceAccessException.class).hasMessage(GoogleDriveClient.WRITE_SCOPE_MESSAGE);
+        assertThatThrownBy(() -> client.moveFile(tenant.id(), "f1", "c"))
+                .isInstanceOf(SourceAccessException.class).hasMessage(GoogleDriveClient.WRITE_SCOPE_MESSAGE);
+        assertThat(GoogleDriveClient.WRITE_SCOPE_MESSAGE).isEqualTo("Google Drive is connected read-only. "
+                + "An admin must reconnect Google on the Sources page to enable Drive writes.");
+
+        // Only the newer details-style reason is enough too.
+        refuse("POST /drive/v3/files/doc1/copy", 403, """
+                {"error": {"code": 403, "status": "PERMISSION_DENIED",
+                  "details": [{"reason": "ACCESS_TOKEN_SCOPE_INSUFFICIENT"}]}}""");
+        assertThatThrownBy(() -> client.copyFile(tenant.id(), "doc1", Optional.empty(), Optional.empty()))
+                .isInstanceOf(SourceAccessException.class).hasMessage(GoogleDriveClient.WRITE_SCOPE_MESSAGE);
+    }
+
+    @Test
+    void aFileThatCannotBeChangedOrSeenGetsAPlainMessage() {
+        refuse("POST /drive/v3/files/doc1/copy", 403, """
+                {"error": {"code": 403, "message": "The user does not have sufficient permissions for file doc1.",
+                  "errors": [{"reason": "insufficientFilePermissions", "message": "secret detail"}]}}""");
+        refuse("GET /drive/v3/files/gone", 404, """
+                {"error": {"code": 404, "message": "File not found: gone.",
+                  "errors": [{"reason": "notFound", "locationType": "parameter", "location": "fileId"}]}}""");
+
+        assertThatThrownBy(() -> client.copyFile(tenant.id(), "doc1", Optional.empty(), Optional.empty()))
+                .isExactlyInstanceOf(IOException.class)
+                .hasMessage("The connected Google account is not allowed to change that file or folder.");
+        assertThatThrownBy(() -> client.moveFile(tenant.id(), "gone", "c"))
+                .isExactlyInstanceOf(IOException.class)
+                .hasMessage("Google Drive has no file or folder with that id, or the connected account cannot see it.");
+        assertThat(calls).extracting(Call::method).containsExactly("POST", "GET");
+    }
+
+    @Test
+    void anyOtherRefusalPassesOnOnlyGooglesReasonCode() {
+        refuse("POST /drive/v3/files/folder1/copy", 403, """
+                {"error": {"code": 403, "message": "This file cannot be copied by the user. http://x/?token=abc",
+                  "errors": [{"reason": "fileNotCopyable", "message": "This file cannot be copied."}]}}""");
+        refuse("POST /drive/v3/files", 400, """
+                {"error": {"code": 400, "message": "Bad", "errors": [{"reason": "bad Request<script>"}]}}""");
+        refuse("POST /drive/v3/files/doc2/copy", 500, "upstream exploded at http://internal/");
+
+        assertThatThrownBy(() -> client.copyFile(tenant.id(), "folder1", Optional.empty(), Optional.empty()))
+                .isExactlyInstanceOf(IOException.class)
+                .hasMessage("Google Drive did not accept the request: fileNotCopyable");
+        assertThatThrownBy(() -> client.createFile(tenant.id(), "x", DriveText.FOLDER, Optional.empty(),
+                Optional.empty()))
+                .hasMessage("Google Drive did not accept the request: badRequestscript");
+        assertThatThrownBy(() -> client.copyFile(tenant.id(), "doc2", Optional.empty(), Optional.empty()))
+                .hasMessage("Google Drive did not accept the request: HTTP 500");
+    }
+
+    @Test
+    void aRevokedOrMissingGrantStopsEveryWriteBeforeDriveIsCalled() throws IOException {
+        grantRevoked = true;
+        assertThatThrownBy(() -> client.createFile(tenant.id(), "x", DriveText.FOLDER, Optional.empty(),
+                Optional.empty()))
+                .isInstanceOf(SourceAccessException.class).hasMessage(GoogleDriveClient.RECONNECT_MESSAGE);
+        assertThatThrownBy(() -> client.copyFile(tenant.id(), "doc1", Optional.empty(), Optional.empty()))
+                .isInstanceOf(SourceAccessException.class).hasMessage(GoogleDriveClient.RECONNECT_MESSAGE);
+        assertThatThrownBy(() -> client.moveFile(tenant.id(), "f1", "c"))
+                .isInstanceOf(SourceAccessException.class).hasMessage(GoogleDriveClient.RECONNECT_MESSAGE);
+        assertThat(calls).isEmpty();
+
+        grantRevoked = false;
+        apiSays401 = true;
+        assertThatThrownBy(() -> client.copyFile(tenant.id(), "doc1", Optional.empty(), Optional.empty()))
+                .isInstanceOf(SourceAccessException.class).hasMessage(GoogleDriveClient.RECONNECT_MESSAGE);
+
+        connection.disconnect(tenant.id());
+        assertThatThrownBy(() -> client.moveFile(tenant.id(), "f1", "c"))
+                .isInstanceOf(SourceAccessException.class).hasMessage(GoogleDriveClient.NOT_CONNECTED_MESSAGE);
+    }
+
+    /** A Drive file resource as a write returns it. */
+    private static String item(String id, String name, String mimeType, String... parents) {
+        JsonObject f = new JsonObject();
+        f.addProperty("id", id);
+        f.addProperty("name", name);
+        f.addProperty("mimeType", mimeType);
+        f.addProperty("webViewLink", "https://drive.example/" + id);
+        com.google.gson.JsonArray p = new com.google.gson.JsonArray();
+        for (String parent : parents) {
+            p.add(parent);
+        }
+        f.add("parents", p);
+        return f.toString();
+    }
+
+    private void refuse(String key, int status, String body) {
+        statuses.put(key, status);
+        answers.put(key, body);
+    }
+
+    /** Records a non-list call and answers it from {@link #answers}. */
+    private void answer(HttpExchange exchange, Map<String, String> query) throws IOException {
+        String override = exchange.getRequestHeaders().getFirst("X-HTTP-Method-Override");
+        String method = override != null ? override : exchange.getRequestMethod();
+        String path = exchange.getRequestURI().getPath();
+        byte[] raw = exchange.getRequestBody().readAllBytes();
+        if ("gzip".equals(exchange.getRequestHeaders().getFirst("Content-Encoding"))) {
+            raw = new java.util.zip.GZIPInputStream(new java.io.ByteArrayInputStream(raw)).readAllBytes();
+        }
+        String body = new String(raw, StandardCharsets.UTF_8);
+        calls.add(new Call(method, path, query, exchange.getRequestHeaders().getFirst("Content-Type"), body));
+        String key = method + " " + path;
+        respond(exchange, statuses.getOrDefault(key, 200), answers.getOrDefault(key, "{}"));
+    }
+
+    private static JsonObject json(String body) {
+        return JsonParser.parseString(body).getAsJsonObject();
     }
 
     private static void respond(HttpExchange exchange, int status, String json) throws IOException {
