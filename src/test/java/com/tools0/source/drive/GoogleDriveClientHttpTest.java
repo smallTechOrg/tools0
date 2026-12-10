@@ -76,6 +76,9 @@ class GoogleDriveClientHttpTest extends IntegrationTest {
     /** Answers by method and path ("PATCH /drive/v3/files/f1"); otherwise 200 with {@link #item}. */
     final Map<String, String> answers = new LinkedHashMap<>();
     final Map<String, Integer> statuses = new LinkedHashMap<>();
+    /** Resumable uploads: the Content-Range of each PUT and every byte received. */
+    final List<String> sessionPuts = new ArrayList<>();
+    final java.io.ByteArrayOutputStream sessionBytes = new java.io.ByteArrayOutputStream();
 
     @BeforeEach
     void start() throws IOException {
@@ -109,8 +112,42 @@ class GoogleDriveClientHttpTest extends IntegrationTest {
             String key = query.get("q") + (query.containsKey("pageToken") ? "|" + query.get("pageToken") : "");
             respond(exchange, 200, fileAnswers.getOrDefault(key, "{\"files\": []}"));
         });
-        google.createContext("/upload/drive/v3/files", exchange -> answer(exchange,
-                form(exchange.getRequestURI().getRawQuery())));
+        google.createContext("/upload/drive/v3/files", exchange -> {
+            Map<String, String> query = form(exchange.getRequestURI().getRawQuery());
+            if ("resumable".equals(query.get("uploadType")) && exchange.getRequestMethod().equals("POST")) {
+                // Step 1 of a resumable upload: the metadata comes in, a session URI goes back.
+                authorizations.add(exchange.getRequestHeaders().getFirst("Authorization"));
+                byte[] raw = exchange.getRequestBody().readAllBytes();
+                if ("gzip".equals(exchange.getRequestHeaders().getFirst("Content-Encoding"))) {
+                    raw = new java.util.zip.GZIPInputStream(new java.io.ByteArrayInputStream(raw)).readAllBytes();
+                }
+                calls.add(new Call("POST", exchange.getRequestURI().getPath(), query,
+                        exchange.getRequestHeaders().getFirst("Content-Type"), new String(raw, StandardCharsets.UTF_8)));
+                sessionBytes.reset();
+                exchange.getResponseHeaders().add("Location", "http://127.0.0.1:" + google.getAddress().getPort()
+                        + "/upload-session/s1");
+                exchange.sendResponseHeaders(200, -1);
+                exchange.close();
+                return;
+            }
+            answer(exchange, query);
+        });
+        google.createContext("/upload-session", exchange -> {
+            // Step 2: the bytes, in as many PUTs as the client makes. 308 until the last one.
+            authorizations.add(exchange.getRequestHeaders().getFirst("Authorization"));
+            String range = exchange.getRequestHeaders().getFirst("Content-Range");
+            sessionPuts.add(range);
+            byte[] chunk = exchange.getRequestBody().readAllBytes();
+            sessionBytes.write(chunk, 0, chunk.length);
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("bytes (\\d+)-(\\d+)/(\\d+)").matcher(range);
+            if (m.matches() && Long.parseLong(m.group(2)) + 1 < Long.parseLong(m.group(3))) {
+                exchange.getResponseHeaders().add("Range", "bytes=0-" + m.group(2));
+                exchange.sendResponseHeaders(308, -1);
+                exchange.close();
+                return;
+            }
+            respond(exchange, 200, answers.getOrDefault("PUT /upload-session", "{}"));
+        });
         google.createContext("/drive/v3/drives", exchange -> respond(exchange, 200,
                 "{\"drives\": [{\"id\": \"0ACompany\", \"name\": \"Company\"}]}"));
         google.start();
@@ -369,8 +406,8 @@ class GoogleDriveClientHttpTest extends IntegrationTest {
     }
 
     @Test
-    void uploadsBytesInOneMultipartRequestAndCanConvertToAGoogleFormat() throws IOException {
-        answers.put("POST /upload/drive/v3/files", item("up1", "Proposal", DriveText.GOOGLE_DOC, "ops"));
+    void uploadsWithAResumableSessionAndCanConvertToAGoogleFormat() throws IOException {
+        answers.put("PUT /upload-session", item("up1", "Proposal", DriveText.GOOGLE_DOC, "ops"));
         byte[] docx = "PK-docx-bytes".getBytes(StandardCharsets.UTF_8);
 
         DriveItem saved = client.uploadFile(tenant.id(), "Proposal", "application/vnd.openxmlformats-officedocument."
@@ -380,10 +417,12 @@ class GoogleDriveClientHttpTest extends IntegrationTest {
         assertThat(saved.id()).isEqualTo("up1");
         Call call = calls.get(0);
         assertThat(call.method()).isEqualTo("POST");
-        assertThat(call.query()).containsEntry("uploadType", "multipart").containsEntry("supportsAllDrives", "true");
-        assertThat(call.contentType()).startsWith("multipart/related");
+        assertThat(call.query()).containsEntry("uploadType", "resumable").containsEntry("supportsAllDrives", "true");
         assertThat(call.body()).contains("\"mimeType\":\"" + DriveText.GOOGLE_DOC + "\"", "\"name\":\"Proposal\"",
-                "\"parents\":[\"ops\"]", "PK-docx-bytes");
+                "\"parents\":[\"ops\"]").doesNotContain("PK-docx-bytes");
+        assertThat(sessionPuts).containsExactly("bytes 0-12/13");
+        assertThat(sessionBytes.toByteArray()).isEqualTo(docx);
+        assertThat(authorizations).allMatch(a -> a != null && a.startsWith("Bearer "));
 
         // No conversion: the metadata names no Google type.
         client.uploadFile(tenant.id(), "a.pdf", "application/pdf", docx, Optional.empty(), Optional.empty(),
@@ -392,6 +431,22 @@ class GoogleDriveClientHttpTest extends IntegrationTest {
         assertThatThrownBy(() -> client.uploadFile(tenant.id(), "x", "text/plain", docx,
                 Optional.of(DriveText.FOLDER), Optional.empty(), Optional.empty()))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void aLargeUploadGoesUpInChunksOfOneSessionAndArrivesWhole() throws IOException {
+        answers.put("PUT /upload-session", item("big1", "big.bin", "application/octet-stream", "ops"));
+        byte[] big = new byte[12 * 1024 * 1024 + 123]; // over 5 MB and over one 10 MB chunk
+        new java.util.Random(7).nextBytes(big);
+
+        DriveItem saved = client.uploadFile(tenant.id(), "big.bin", "application/octet-stream", big, Optional.empty(),
+                Optional.of("ops"), Optional.empty());
+
+        assertThat(saved.id()).isEqualTo("big1");
+        assertThat(calls).hasSize(1); // one session
+        assertThat(sessionPuts.size()).isGreaterThanOrEqualTo(2);
+        assertThat(sessionPuts.get(sessionPuts.size() - 1)).endsWith("/" + big.length);
+        assertThat(sessionBytes.toByteArray()).isEqualTo(big);
     }
 
     @Test

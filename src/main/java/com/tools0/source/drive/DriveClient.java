@@ -73,7 +73,7 @@ public interface DriveClient {
     DriveItem moveFile(long tenantId, String fileId, String newParentId, Optional<String> actAs) throws IOException;
 
     /**
-     * Uploads a file's bytes as a new Drive file in one multipart request. {@code mediaType} is the type of the bytes.
+     * Uploads a file's bytes as a new Drive file with a resumable upload (any size up to the caller's cap). {@code mediaType} is the type of the bytes.
      * {@code convertTo} is DriveText.GOOGLE_DOC, GOOGLE_SHEET or GOOGLE_SLIDES to have Drive convert the upload into
      * that Google format (else the file keeps its format). parentId empty: the top of My Drive. actAs as for
      * {@link #createFile}.

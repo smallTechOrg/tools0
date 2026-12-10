@@ -614,7 +614,7 @@ own mailbox**: the mailbox is their verified Zer0 `email`, never an argument.
   name, a target `folder_id`, an optional new `name`, and optional `convert`. Gmail's attachment ids can change between
   reads, so the message is read again and the attachment is matched by id, else by file name (case-insensitive; two
   with the same name need the id). The attachment is downloaded (`users.messages.attachments.get`, scope
-  `gmail.readonly`, as the caller) and uploaded with Drive `files.create` multipart and `supportsAllDrives=true` as the
+  `gmail.readonly`, as the caller) and uploaded with Drive `files.create` as a resumable upload (`uploadType=resumable`: metadata, then the session URI, then the bytes; `supportsAllDrives=true`) as the
   caller when C14 applies to them, else as the connected Google account (not connected: the Drive not-connected
   message). The result is the new file's id, name, type, link and folder, plus `index`, as for the Drive tools.
 - **Convert.** `convert: true` asks Drive to turn Word (doc, docx, odt, rtf, txt), Excel (xls, xlsx, ods, csv) and
@@ -642,9 +642,9 @@ own mailbox**: the mailbox is their verified Zer0 `email`, never an argument.
       delegation nor a Drive grant the not-connected message is returned before any download.
 - [ ] A caller outside the verified domain, or a tenant with no Workspace access, cannot read any mailbox.
 - [ ] The real Gmail client lists messages, finds attachments in nested parts, downloads base64url data and caps size;
-      the real Drive client uploads in one multipart request with optional conversion (local fake servers).
+      the real Drive client uploads through a resumable session (session URI, then chunked PUTs, including a body over 5 MB) with optional conversion (local fake servers).
 
-> **Assumed:** Drive accepts a 25 MB multipart upload (Google's guidance prefers resumable above 5 MB); only a live
-> check confirms it. **Assumed:** Drive's import conversion handles the media types above; the live check confirms it.
+> **Assumed:** Drive's resumable upload and import conversion work as documented for files up to 25 MB; only a live
+> check confirms them. **Assumed:** Drive's import conversion handles the media types above; the live check confirms it.
 > **Assumed:** a message with an attachment that has no `attachmentId` (inline body data) is not listed.
 

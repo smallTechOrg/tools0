@@ -305,8 +305,8 @@ public class GoogleDriveClient implements DriveClient {
         try {
             Drive.Files.Create create = writer(tenantId, actAs).files()
                     .create(metadata, new ByteArrayContent(mediaType, content));
-            // One multipart request (metadata and bytes), not a resumable upload session.
-            create.getMediaHttpUploader().setDirectUploadEnabled(true);
+            // Resumable upload (metadata -> session URI -> bytes), which Drive documents for files over 5 MB; the
+            // 25 MB cap of C15 would be too much for one multipart request. The library sends the bytes in chunks.
             return toDriveItem(create.setSupportsAllDrives(true).setFields(ITEM_FIELDS).execute());
         } catch (IOException e) {
             throw translateWrite(e, actAs.isPresent());
