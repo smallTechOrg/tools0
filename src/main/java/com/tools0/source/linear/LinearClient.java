@@ -7,7 +7,7 @@ import java.util.List;
 /**
  * The network edge to Linear. Every call takes the API key explicitly, so a key can be tested
  * before it is stored. Throws {@link com.tools0.source.SourceAccessException} when Linear rejects
- * the key. Reads everything except {@link #createIssue}, the only write tools0 ever makes.
+ * the key. Its writes are {@link #createIssue}, {@link #updateIssue} and {@link #comment}; everything else reads.
  */
 public interface LinearClient {
 
@@ -61,6 +61,31 @@ public interface LinearClient {
     /** An item that was just created. */
     record Created(String identifier, String url) {}
 
+    /** One issue as the MCP tools show it. {@code stateType}: backlog, unstarted, started, completed or canceled. */
+    record IssueInfo(
+            String id,
+            String identifier,
+            String title,
+            String url,
+            String state,
+            String stateType,
+            String assigneeEmail,
+            Instant updatedAt,
+            String dueDate,
+            String teamId) {}
+
+    /** A workflow state of a team. */
+    record WorkflowState(String id, String name, String type) {}
+
+    record Label(String id, String name) {}
+
+    /**
+     * What to change on an issue; null fields stay as they are. {@code addLabelIds} are added to the issue's labels
+     * (none removed). {@code dueDate} is YYYY-MM-DD.
+     */
+    record IssueChange(String stateId, String assigneeId, Integer priority, List<String> addLabelIds,
+                       String dueDate) {}
+
     Viewer viewer(String apiKey) throws IOException;
 
     List<LinearTeam> teams(String apiKey) throws IOException;
@@ -80,4 +105,22 @@ public interface LinearClient {
     /** Creates an issue. {@code priority} is Linear's number (1 urgent to 4 low, 0 none), or null to leave it unset. */
     Created createIssue(String apiKey, String teamId, String title, String description, Integer priority)
             throws IOException;
+
+    /** The issue with this identifier (e.g. ENG-12), or empty when there is none the key can see. */
+    java.util.Optional<IssueInfo> issue(String apiKey, String identifier) throws IOException;
+
+    /** The workflow states of a team. */
+    List<WorkflowState> states(String apiKey, String teamId) throws IOException;
+
+    /** The id of the workspace member with this email (ignoring case), or empty. */
+    java.util.Optional<String> userIdByEmail(String apiKey, String email) throws IOException;
+
+    /** The labels an issue of the team can have: the team's own and the workspace's. */
+    List<Label> labels(String apiKey, String teamId) throws IOException;
+
+    /** Changes an issue (by its id) and returns it as it is afterwards. */
+    IssueInfo updateIssue(String apiKey, String issueId, IssueChange change) throws IOException;
+
+    /** Adds a comment (markdown) to an issue, by its id. Returns the comment's URL. */
+    String comment(String apiKey, String issueId, String body) throws IOException;
 }

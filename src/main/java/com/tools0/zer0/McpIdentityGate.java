@@ -28,14 +28,19 @@ public class McpIdentityGate {
 
     private static final Logger log = LoggerFactory.getLogger(McpIdentityGate.class);
 
-    /** Changing tools (they create something outside tools0) need editor; everything else viewer. */
-    static final Map<String, Role> REQUIRED = Map.of(
-            "linear_create_issue", Role.EDITOR,
-            "trello_create_card", Role.EDITOR,
-            "drive_create_file", Role.EDITOR,
-            "drive_copy_file", Role.EDITOR,
-            "drive_move_file", Role.EDITOR,
-            "gmail_save_attachment_to_drive", Role.EDITOR);
+    /** Changing tools (they create or change something outside tools0) need editor; everything else viewer. */
+    static final Map<String, Role> REQUIRED = Map.ofEntries(
+            Map.entry("linear_create_issue", Role.EDITOR),
+            Map.entry("trello_create_card", Role.EDITOR),
+            Map.entry("drive_create_file", Role.EDITOR),
+            Map.entry("drive_copy_file", Role.EDITOR),
+            Map.entry("drive_move_file", Role.EDITOR),
+            Map.entry("gmail_save_attachment_to_drive", Role.EDITOR),
+            Map.entry("comment_google_doc", Role.EDITOR),
+            Map.entry("linear_update_issue", Role.EDITOR),
+            Map.entry("linear_comment", Role.EDITOR),
+            Map.entry("trello_update_card", Role.EDITOR),
+            Map.entry("trello_comment", Role.EDITOR));
 
     /** The outcome: allowed (with the identity, if any) or refused with a plain reason. */
     public record Decision(boolean allowed, Identity identity, String reason) {

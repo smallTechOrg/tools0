@@ -86,6 +86,21 @@ root.
   (the operator's key is shared), billing and plans, org-wide Enterprise Grid installs, a super-admin console
   (limits are set in SQL).
 
+## Phase 11 — Google files by link, Linear and Trello updates for Zer0 (SMA-191)
+
+- **Goal.** Zer0 can open a Google file from a link and list a Drive folder as the asking person, comment on a Doc,
+  and look up, update and comment on existing Linear issues and Trello cards (contracts: zer0 `spec/roadmap.md`
+  phases 7 and 9, plus `drive_list_folder`). Builds on Phase 9 (delegation); no new Google scope.
+- **Built.** `mcp/GoogleFileTools` (`open_google_file`, `drive_list_folder`, `comment_google_doc`),
+  `mcp/TrackerTools` (`linear_get_issue`, `linear_update_issue`, `linear_comment`, `trello_get_card`,
+  `trello_update_card`, `trello_comment`), `DriveClient.describe`, `read`, `listChildren`, `addComment`,
+  `DriveReadException`, the new `LinearClient` and `TrelloClient` calls, `Outcome` error codes
+  (`structuredContent.error`), undeclared-argument refusal for these tools.
+- **Verify by hand.** After Phase 9's setup, as a viewer: `open_google_file` with a Sheet link shows every tab;
+  `drive_list_folder` of a folder you copied files into lists them with `total`. As an editor: `comment_google_doc`
+  returns a link that opens the comment; `linear_update_issue` with `state` Done moves the issue;
+  `trello_update_card` with `list` moves the card; both comment tools add a comment.
+
 ## Phase 10 — Gmail attachments to Drive (SMA-186)
 
 - **Goal.** Zer0 can find an attachment of the asking person's own Gmail and save it into a Drive folder, optionally

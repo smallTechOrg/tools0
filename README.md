@@ -131,7 +131,10 @@ from step 3. You paste a personal API key on the Sources page and tools0 stores 
 1. In Linear open **Settings → Account → Security & access** and, under **Personal API
    keys**, create a key. Copy it (it starts with `lin_api_`). The key can do what you can do
    in Linear, so use the account of someone who can see the teams you want indexed and who is
-   allowed to create issues.
+   allowed to create and change issues. Zer0 uses the same key to look up, update (state,
+   assignee, priority, labels to add, due date) and comment on issues through the MCP tools
+   `linear_get_issue`, `linear_update_issue` and `linear_comment`; changes and comments show as
+   made by this account.
 2. Open <http://localhost:8080/admin/sources>, find **Linear**, paste the key and click
    **Connect Linear**. tools0 tests the key with one call and stores it only if Linear accepts
    it. The page then shows the workspace name; the key is never shown again.
@@ -150,7 +153,11 @@ removes Linear items from answers.
    then open its **API key** page and copy the **API key**.
 2. On that page choose to generate a **Token**, allow it, and copy it. It needs read **and
    write** access: tools0 adds a card only when someone asks and confirms, but Trello's token
-   has no create-only scope.
+   has no create-only scope. Zer0 also uses it to look up, update (move to a list, add
+   members, set the due date, add labels) and comment on cards through the MCP tools
+   `trello_get_card`, `trello_update_card` and `trello_comment`; changes show as made by this
+   account. Trello shows members' emails only in some cases, so `members_add` finds a person
+   by the email Trello shows, else by Trello's member search on the card's board.
 3. On the Sources page, under **Trello**, paste the key and the token and click **Connect
    Trello**. tools0 tests them with one call, stores them encrypted, and shows the account.
 4. Tick the **boards** to include and **Save**, then **Sync now**.
@@ -260,6 +267,10 @@ it.
 
 With this, tools0 acts **as the person asking** instead of as one connected account: a Drive file shared only with
 them can be copied, and what they create is theirs. Gmail can also be read without each company making a key.
+Three MCP tools work **only** with this set up, because they must never fall back to the connected account:
+`open_google_file` (read a Doc, Sheet, Slides file, PDF or other text file by its link), `drive_list_folder` (what is
+directly inside a folder) and `comment_google_doc` (add a comment as the person). They need no scope beyond the
+`drive` scope below; a Sheet is read through a Drive export, so the Sheets API is not needed.
 
 **Operator, once per deployment.** tools0's service account has **no key** (the organisation forbids creating them).
 In Google Cloud make a service account (for example `tools0-workspace`) with no project roles, and give tools0's runtime

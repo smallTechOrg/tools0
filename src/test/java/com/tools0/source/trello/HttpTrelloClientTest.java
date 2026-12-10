@@ -390,4 +390,75 @@ class HttpTrelloClientTest {
 
         assertThat(requests).isEmpty();
     }
+
+    // ---- SMA-191: read, update and comment on one card ----
+
+    @Test
+    void readsOneCardWithItsListAndMembers() throws IOException {
+        route("GET /1/cards/AbC123", Resp.ok("""
+                {"id": "c1", "name": "Call Acme", "shortUrl": "https://trello.com/c/AbC123", "idBoard": "b1",
+                 "idList": "l1", "closed": false, "due": "2026-12-20T12:00:00.000Z", "dueComplete": true,
+                 "dateLastActivity": "2026-12-01T09:00:00.000Z", "idLabels": ["lab1"],
+                 "list": {"id": "l1", "name": "Doing"},
+                 "members": [{"id": "m1", "fullName": "Priya Nair", "username": "priya", "email": "priya@example.com"},
+                             {"id": "m2", "fullName": "Marco Diaz", "username": "marco", "email": null}]}
+                """));
+
+        TrelloClient.CardInfo card = client.card(KEY, TOKEN, "AbC123");
+
+        assertThat(card).isEqualTo(new TrelloClient.CardInfo("c1", "Call Acme", "https://trello.com/c/AbC123", "b1",
+                "l1", "Doing", false, Instant.parse("2026-12-20T12:00:00Z"), true,
+                Instant.parse("2026-12-01T09:00:00Z"),
+                List.of(new TrelloClient.Member("m1", "Priya Nair", "priya", "priya@example.com"),
+                        new TrelloClient.Member("m2", "Marco Diaz", "marco", null)),
+                List.of("lab1")));
+        assertThat(requests.get(0).query()).containsEntry("list", "true").containsEntry("members", "true")
+                .containsEntry("member_fields", "fullName,username,email");
+    }
+
+    @Test
+    void aMissingCardIsNotFoundAndABadIdIsRefusedBeforeAnyRequest() {
+        assertThatThrownBy(() -> client.card(KEY, TOKEN, "Gone1")).isInstanceOf(IOException.class)
+                .hasMessage(HttpTrelloClient.NOT_FOUND);
+        requests.clear();
+        assertThatThrownBy(() -> client.card(KEY, TOKEN, "../boards/x")).isInstanceOf(IOException.class);
+        assertThatThrownBy(() -> client.comment(KEY, TOKEN, "c1/x", "hi")).isInstanceOf(IOException.class);
+        assertThat(requests).isEmpty();
+    }
+
+    @Test
+    void movesSetsTheDueDateAddsMembersLabelsAndComments() throws IOException {
+        route("PUT /1/cards/c1", Resp.ok("{}"));
+        route("POST /1/cards/c1/idMembers", Resp.ok("[]"));
+        route("POST /1/cards/c1/idLabels", Resp.ok("[]"));
+        route("POST /1/cards/c1/actions/comments", Resp.ok("{}"));
+
+        client.updateCard(KEY, TOKEN, "c1", "l2", "2026-12-20T12:00:00Z");
+        client.updateCard(KEY, TOKEN, "c1", null, null); // nothing to send
+        client.addMember(KEY, TOKEN, "c1", "m1");
+        client.addLabel(KEY, TOKEN, "c1", "lab2");
+        client.comment(KEY, TOKEN, "c1", "Done & dusted");
+
+        assertThat(requests).extracting(Req::method).containsExactly("PUT", "POST", "POST", "POST");
+        assertThat(form(requests.get(0).body())).containsExactly(Map.entry("idList", "l2"),
+                Map.entry("due", "2026-12-20T12:00:00Z"));
+        assertThat(requests.get(0).contentType()).isEqualTo("application/x-www-form-urlencoded");
+        assertThat(form(requests.get(1).body())).containsExactly(Map.entry("value", "m1"));
+        assertThat(form(requests.get(2).body())).containsExactly(Map.entry("value", "lab2"));
+        assertThat(form(requests.get(3).body())).containsExactly(Map.entry("text", "Done & dusted"));
+        assertThat(requests).allSatisfy(r -> assertThat(r.query()).containsEntry("key", KEY));
+    }
+
+    @Test
+    void readsBoardMembersLabelsAndSearchesMembersOnOneBoard() throws IOException {
+        route("GET /1/boards/b1/members", Resp.ok("[{\"id\": \"m1\", \"fullName\": \"Priya\", \"username\": \"priya\"}]"));
+        route("GET /1/boards/b1/labels", Resp.ok("[{\"id\": \"lab1\", \"name\": \"Urgent\", \"color\": \"red\"}]"));
+        route("GET /1/search/members", Resp.ok("[{\"id\": \"m1\", \"fullName\": \"Priya\", \"username\": \"priya\"}]"));
+
+        assertThat(client.boardMembers(KEY, TOKEN, "b1")).containsExactly(
+                new TrelloClient.Member("m1", "Priya", "priya", null));
+        assertThat(client.boardLabels(KEY, TOKEN, "b1")).containsExactly(new TrelloClient.Label("lab1", "Urgent", "red"));
+        assertThat(client.searchMembers(KEY, TOKEN, "priya@example.com", "b1")).hasSize(1);
+        assertThat(requests.get(2).query()).containsEntry("query", "priya@example.com").containsEntry("idBoard", "b1");
+    }
 }

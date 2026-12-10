@@ -90,6 +90,11 @@ public class FakeDriveClient implements DriveClient {
         owners.clear();
         delegationRefusal = null;
         docTexts.clear();
+        reads.clear();
+        comments.clear();
+        tooLargeToExport.clear();
+        noComment.clear();
+        exports.clear();
         nextId = 0;
         folder(MAIN, "Main", MY_DRIVE);
     }
@@ -284,6 +289,91 @@ public class FakeDriveClient implements DriveClient {
         }
         writes.add("move:" + fileId + ":" + newParentId);
         return moved;
+    }
+
+    /** One entry per read as a person: {@code describe:<id>}, {@code read:<id>:<exportAs or stored>}, {@code list:<id>}. */
+    public final List<String> reads = new ArrayList<>();
+    /** Comments added: fileId, text, quote (or null), who. */
+    public record AddedComment(String fileId, String text, String quote, String actAs) {}
+    public final List<AddedComment> comments = new ArrayList<>();
+    /** Files that cannot be exported (Drive's export size limit): reading them gives too_large. */
+    public final Set<String> tooLargeToExport = new HashSet<>();
+    /** Files the caller may see but not comment on. */
+    public final Set<String> noComment = new HashSet<>();
+    /** Bytes an export returns, by file id (a Sheet exported as a workbook); else the stored content. */
+    public final Map<String, byte[]> exports = new HashMap<>();
+
+    private void readCalled(String fileId, String actAs) throws IOException {
+        called();
+        actors.add(actAs);
+        DelegationRefusal refusal = delegationRefusal;
+        if (refusal != null) {
+            throw new SourceAccessException(refusal.message());
+        }
+        Set<String> only = sharedOnlyWith.get(fileId);
+        boolean known = files.containsKey(fileId) || folders.containsKey(fileId) || MY_DRIVE.equals(fileId);
+        if (!known || only != null && !only.contains(actAs)) {
+            throw new DriveReadException(DriveReadException.NOT_FOUND, GoogleDriveClient.READ_NOT_FOUND_MESSAGE);
+        }
+    }
+
+    @Override
+    public DriveFile describe(long tenantId, String fileId, String actAs) throws IOException {
+        readCalled(fileId, actAs);
+        reads.add("describe:" + fileId);
+        if (files.containsKey(fileId)) {
+            return files.get(fileId);
+        }
+        String name = MY_DRIVE.equals(fileId) ? "My Drive" : folders.get(fileId).name();
+        return new DriveFile(fileId, name, DriveText.FOLDER, null, link(fileId), null, "Asha Rao",
+                "asha@example.com");
+    }
+
+    @Override
+    public byte[] read(long tenantId, String fileId, Optional<String> exportAs, long maxBytes, String actAs)
+            throws IOException {
+        readCalled(fileId, actAs);
+        reads.add("read:" + fileId + ":" + exportAs.orElse("stored"));
+        if (tooLargeToExport.contains(fileId)) {
+            throw new DriveReadException(DriveReadException.TOO_LARGE, GoogleDriveClient.READ_TOO_LARGE_MESSAGE);
+        }
+        byte[] bytes = exportAs.isPresent() && exports.containsKey(fileId) ? exports.get(fileId) : contents.get(fileId);
+        if (bytes != null && bytes.length > maxBytes) {
+            throw new DriveReadException(DriveReadException.TOO_LARGE, GoogleDriveClient.READ_TOO_LARGE_MESSAGE);
+        }
+        return bytes;
+    }
+
+    @Override
+    public Children listChildren(long tenantId, String folderId, Optional<String> nameContains, int limit,
+                                 String actAs) throws IOException {
+        readCalled(folderId, actAs);
+        reads.add("list:" + folderId);
+        List<DriveFile> all = new ArrayList<>();
+        folders.values().stream().filter(f -> folderId.equals(folderParent.get(f.id())))
+                .sorted(Comparator.comparing(Folder::name))
+                .forEach(f -> all.add(new DriveFile(f.id(), f.name(), DriveText.FOLDER, null, link(f.id()), null,
+                        "Asha Rao", "asha@example.com")));
+        files.values().stream().filter(f -> folderId.equals(fileParent.get(f.id())))
+                .filter(f -> !sharedOnlyWith.containsKey(f.id()) || sharedOnlyWith.get(f.id()).contains(actAs))
+                .sorted(Comparator.comparing(DriveFile::name))
+                .forEach(all::add);
+        List<DriveFile> matching = all.stream()
+                .filter(f -> nameContains.map(n -> f.name().toLowerCase().contains(n.toLowerCase())).orElse(true))
+                .toList();
+        List<DriveFile> page = matching.subList(0, Math.min(limit, matching.size()));
+        return new Children(page, matching.size(), matching.size() > page.size());
+    }
+
+    @Override
+    public String addComment(long tenantId, String fileId, String text, Optional<String> quote, String actAs)
+            throws IOException {
+        readCalled(fileId, actAs);
+        if (noComment.contains(fileId)) {
+            throw new DriveReadException(DriveReadException.NO_ACCESS, GoogleDriveClient.COMMENT_NO_ACCESS_MESSAGE);
+        }
+        comments.add(new AddedComment(fileId, text, quote.orElse(null), actAs));
+        return "AAAA" + comments.size();
     }
 
     private void writeCalled(Optional<String> actAs) throws IOException {

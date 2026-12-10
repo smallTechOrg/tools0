@@ -51,6 +51,14 @@ public final class DriveText {
         return Optional.ofNullable(EXPORTS.get(mimeType));
     }
 
+    /** Media type of an Excel workbook; a Google Sheet exported this way keeps every tab. */
+    public static final String XLSX = OfficeText.XLSX;
+
+    /** A workbook (an exported Google Sheet or an .xlsx) as text: each tab as "Tab: <name>", then its rows. */
+    public static String sheetTabs(byte[] xlsx) throws IOException {
+        return OfficeText.sheetTabs(xlsx);
+    }
+
     /** Plain text of a supported file, given the bytes {@link DriveClient#fetchContent} returned. */
     public static String extract(String mimeType, byte[] content) throws IOException {
         if (!supported(mimeType)) {

@@ -46,6 +46,11 @@ public class FakeTrelloClient implements TrelloClient {
         brokenBoards.clear();
         acceptedKey = null;
         acceptedToken = null;
+        cardInfos.clear();
+        membersByBoard.clear();
+        labelsByBoard.clear();
+        searchResults.clear();
+        writes.clear();
     }
 
     private void check(String key, String token) throws IOException {
@@ -105,6 +110,69 @@ public class FakeTrelloClient implements TrelloClient {
             throw createFailure;
         }
         return createResult;
+    }
+
+    /** Cards {@link #card(String, String, String)} finds, by id and by short link. */
+    public final Map<String, CardInfo> cardInfos = new LinkedHashMap<>();
+    public final Map<String, List<Member>> membersByBoard = new LinkedHashMap<>();
+    public final Map<String, List<Label>> labelsByBoard = new LinkedHashMap<>();
+    /** What /search/members returns, by query. */
+    public final Map<String, List<Member>> searchResults = new LinkedHashMap<>();
+    /** Every write: {@code update:<card>:<list>:<due>}, {@code member:<card>:<id>}, {@code label:<card>:<id>}, {@code comment:<card>:<text>}. */
+    public final List<String> writes = new CopyOnWriteArrayList<>();
+
+    @Override
+    public CardInfo card(String key, String token, String cardIdOrShortLink) throws IOException {
+        check(key, token);
+        CardInfo card = cardInfos.get(cardIdOrShortLink);
+        if (card == null) {
+            throw new IOException(HttpTrelloClient.NOT_FOUND);
+        }
+        return card;
+    }
+
+    @Override
+    public List<Member> boardMembers(String key, String token, String boardId) throws IOException {
+        check(key, token);
+        return List.copyOf(membersByBoard.getOrDefault(boardId, List.of()));
+    }
+
+    @Override
+    public List<Member> searchMembers(String key, String token, String query, String boardId) throws IOException {
+        check(key, token);
+        return List.copyOf(searchResults.getOrDefault(query, List.of()));
+    }
+
+    @Override
+    public List<Label> boardLabels(String key, String token, String boardId) throws IOException {
+        check(key, token);
+        return List.copyOf(labelsByBoard.getOrDefault(boardId, List.of()));
+    }
+
+    @Override
+    public void updateCard(String key, String token, String cardId, String listId, String due) throws IOException {
+        check(key, token);
+        if (listId != null || due != null) {
+            writes.add("update:" + cardId + ":" + listId + ":" + due);
+        }
+    }
+
+    @Override
+    public void addMember(String key, String token, String cardId, String memberId) throws IOException {
+        check(key, token);
+        writes.add("member:" + cardId + ":" + memberId);
+    }
+
+    @Override
+    public void addLabel(String key, String token, String cardId, String labelId) throws IOException {
+        check(key, token);
+        writes.add("label:" + cardId + ":" + labelId);
+    }
+
+    @Override
+    public void comment(String key, String token, String cardId, String text) throws IOException {
+        check(key, token);
+        writes.add("comment:" + cardId + ":" + text);
     }
 
     public static Card card(String id, String name, String listId, Instant lastActivity) {

@@ -48,15 +48,22 @@ public class DocsTools {
     static final int DEFAULT_LIMIT = 20;
     static final int MAX_LIMIT = 50;
 
-    /** A tool's outcome: a structured result, or an error message for {@code isError: true}. */
-    public record Outcome(Map<String, Object> result, String error) {
+    /**
+     * A tool's outcome: a structured result, or an error message for {@code isError: true}. {@code code}, when set,
+     * is a machine-readable reason (e.g. {@code not_found}) sent as {@code structuredContent.error}.
+     */
+    public record Outcome(Map<String, Object> result, String error, String code) {
 
         public static Outcome ok(Map<String, Object> result) {
-            return new Outcome(result, null);
+            return new Outcome(result, null, null);
         }
 
         public static Outcome fail(String error) {
-            return new Outcome(null, error);
+            return new Outcome(null, error, null);
+        }
+
+        public static Outcome fail(String code, String error) {
+            return new Outcome(null, error, code);
         }
     }
 
@@ -72,11 +79,16 @@ public class DocsTools {
     private final DriveActions driveActions;
     private final GmailActions gmailActions;
     private final com.tools0.stale.StaleDocs staleDocs;
+    private final GoogleFileTools googleFiles;
+    private final TrackerTools trackers;
 
     public DocsTools(Agent agent, KnowledgeSearch knowledge, ConversationRepository conversations,
             InteractionRepository interactions, FeedbackRepository feedback, CorrectionRepository corrections,
             BudgetService budget, TenantService tenants, ToolActions actions, DriveActions driveActions,
-            GmailActions gmailActions, com.tools0.stale.StaleDocs staleDocs) {
+            GmailActions gmailActions, com.tools0.stale.StaleDocs staleDocs, GoogleFileTools googleFiles,
+            TrackerTools trackers) {
+        this.googleFiles = googleFiles;
+        this.trackers = trackers;
         this.agent = agent;
         this.knowledge = knowledge;
         this.conversations = conversations;
@@ -98,6 +110,8 @@ public class DocsTools {
         all.addAll(actions.definitions());
         all.addAll(driveActions.definitions());
         all.addAll(gmailActions.definitions());
+        all.addAll(googleFiles.definitions());
+        all.addAll(trackers.definitions());
         return all;
     }
 
@@ -173,6 +187,8 @@ public class DocsTools {
                 default -> ToolActions.NAMES.contains(name) ? actions.call(tenantId, name, args)
                         : DriveActions.NAMES.contains(name) ? driveActions.call(tenantId, name, args, who)
                         : GmailActions.NAMES.contains(name) ? gmailActions.call(tenantId, name, args, who)
+                        : GoogleFileTools.NAMES.contains(name) ? googleFiles.call(tenantId, name, args, who)
+                        : TrackerTools.NAMES.contains(name) ? trackers.call(tenantId, name, args)
                         : Outcome.fail("Unknown tool: " + name);
             };
         } catch (BadArgument e) {
@@ -340,6 +356,27 @@ public class DocsTools {
         }
     }
 
+    /**
+     * Agent standard: a tool refuses arguments it does not declare, so a misspelt or old argument name never silently
+     * does something other than what was asked. {@code definitions} are the tools' definitions as from
+     * {@link #tool}.
+     */
+    static void onlyDeclared(List<Map<String, Object>> definitions, String name, JsonObject args) {
+        for (Map<String, Object> d : definitions) {
+            if (name.equals(d.get("name"))) {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> properties = (Map<String, Object>) ((Map<String, Object>) d.get("inputSchema"))
+                        .get("properties");
+                List<String> unknown = args.keySet().stream().filter(k -> !properties.containsKey(k)).sorted().toList();
+                if (!unknown.isEmpty()) {
+                    throw new BadArgument(name + " does not take " + String.join(", ", unknown) + ". It takes: "
+                            + String.join(", ", properties.keySet()) + ".");
+                }
+                return;
+            }
+        }
+    }
+
     /** The audience the caller sent: people with a Slack id, at most {@link #MAX_MEMBERS}. Missing: shared only. */
     static Audience audience(JsonObject args) {
         if (!(args.get("audience") instanceof JsonObject a) || !(a.get("members") instanceof JsonArray members)) {
@@ -360,7 +397,7 @@ public class DocsTools {
         return new Audience(out);
     }
 
-    private static String requiredText(JsonObject o, String field, int max) {
+    static String requiredText(JsonObject o, String field, int max) {
         String value = text(o, field);
         if (value == null || value.isBlank()) {
             throw new BadArgument(field + " is required");
@@ -385,7 +422,7 @@ public class DocsTools {
         }
     }
 
-    private static int integer(JsonObject o, String field, int fallback) {
+    static int integer(JsonObject o, String field, int fallback) {
         JsonElement e = o.get(field);
         try {
             return e != null && e.isJsonPrimitive() ? (int) Math.min(Integer.MAX_VALUE, e.getAsLong()) : fallback;
