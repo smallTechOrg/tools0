@@ -116,8 +116,11 @@ public class DriveActions {
             }
             return DocsTools.Outcome.fail(e.getMessage());
         } catch (IOException e) {
-            log.warn("Drive write {} failed for tenant {}: {}", name, tenantId, e.getClass().getSimpleName());
-            return DocsTools.Outcome.fail(plain(e.getMessage()));
+            String reply = plain(e.getMessage());
+            // reply is one of our own fixed messages (never Google's raw body), so it is safe to log.
+            log.warn("Drive write {} failed for tenant {}: {} ({}) file={}", name, tenantId, e.getClass().getSimpleName(),
+                    reply, DocsTools.text(args, "file_id"));
+            return DocsTools.Outcome.fail(reply);
         }
     }
 
