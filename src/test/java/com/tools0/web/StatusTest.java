@@ -22,15 +22,26 @@ class StatusTest extends IntegrationTest {
 
     @Test
     void healthIsUpWithNoCredentialsAndAnEmptyDatabase() {
-        Map<String, Object> health = controller.health();
+        Map<String, Object> health = controller.health().getBody();
 
-        assertThat(health.get("status")).isEqualTo("UP");
+        assertThat(health.get("status")).isEqualTo("ok");
+        assertThat(health.get("version")).isEqualTo("dev");
         assertThat(health.get("tenant")).isEqualTo("smallTech");
         assertThat(health.get("documents")).isEqualTo(0L);
         assertThat(health.get("questions")).isEqualTo(0L);
         @SuppressWarnings("unchecked")
         Map<String, Object> components = (Map<String, Object>) health.get("components");
         assertThat(components).containsKey("Database");
+    }
+
+    @Test
+    void healthIsErrorWith503WhenTheDatabaseIsDown(@Autowired com.tools0.config.Tools0Properties props) {
+        var down = org.springframework.jdbc.core.simple.JdbcClient.create(
+                new org.springframework.jdbc.datasource.DriverManagerDataSource("jdbc:postgresql://127.0.0.1:1/none"));
+        var response = new StatusController(status, local, props, down, "3f2c1a9").health();
+
+        assertThat(response.getStatusCode().value()).isEqualTo(503);
+        assertThat(response.getBody()).isEqualTo(Map.of("status", "error", "version", "3f2c1a9"));
     }
 
     @Test

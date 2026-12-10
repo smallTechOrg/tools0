@@ -10,8 +10,22 @@ import java.util.Set;
  */
 public interface KnowledgeSearch {
 
-    /** One search over the keyword index. */
-    record SearchResult(List<SearchHit> hits, boolean broadened) {}
+    /**
+     * One search over the keyword index. {@code total}: every match the audience may see, of which {@code hits} are
+     * the best, at most the limit asked for.
+     */
+    record SearchResult(List<SearchHit> hits, boolean broadened, long total) {
+
+        /** A result where the hits are all the matches. */
+        public SearchResult(List<SearchHit> hits, boolean broadened) {
+            this(hits, broadened, hits.size());
+        }
+
+        /** More matched than were returned. */
+        public boolean truncated() {
+            return total > hits.size();
+        }
+    }
 
     /**
      * Keyword search, best match first. If the query matches nothing with all terms
@@ -29,8 +43,10 @@ public interface KnowledgeSearch {
         if (sourceKinds == null || sourceKinds.isEmpty()) {
             return result;
         }
-        return new SearchResult(result.hits().stream().filter(h -> sourceKinds.contains(h.sourceKind())).toList(),
-                result.broadened());
+        List<SearchHit> kept = result.hits().stream().filter(h -> sourceKinds.contains(h.sourceKind())).toList();
+        return new SearchResult(kept, result.broadened(),
+                result.truncated() ? Math.max(kept.size(), result.total() - (result.hits().size() - kept.size()))
+                        : kept.size());
     }
 
     Optional<Document> findById(long tenantId, Audience audience, long documentId);

@@ -77,7 +77,7 @@ clarifying questions, honest "I don't know", suggested people, conflict handling
 
 `/` shows: a link to the Sources page; connection state, with the reason when one is off, for every component: Database, Slack, Anthropic, Google Drive, Gmail, Linear, Trello, Grain, Slack history and Figma;
 document count; last sync run; number of questions answered. `/health` returns JSON
-`{"status":"UP", ...}` with the same component states. No secrets are shown.
+`{"status":"ok", "version": ..., ...}` with the same component states (`"error"` and HTTP 503 when the database is down). No secrets are shown.
 
 ## C5. Feedback and corrections (Phase 2)
 
@@ -364,7 +364,7 @@ one admin password, one configured tenant).
   `/admin/login`, other clients get 401. A suspended tenant's admins see only a suspended page. The session's
   tenant is the only tenant any admin page or form can touch.
 - **Landing page and Start.** `/` is a public landing page with **Add to Slack** and **Sign in**, and `/health`
-  returns only `{"status":"UP"}`. `GET /admin/start` is the company's checklist (Slack connected, each source's
+  returns only `{"status":"ok","version":"<short sha>"}`. `GET /admin/start` is the company's checklist (Slack connected, each source's
   status with a link, inviting tools0, a sample question, the budget) and says that admins are managed in Zer0.
 - **Links and unfurling.** A link in a model-written answer stays a link only when it is https and leads to the
   host of a cited document or to `slack.com`; any other URL is shown as code text. Posted messages set

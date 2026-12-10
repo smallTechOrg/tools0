@@ -9,10 +9,21 @@ import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
+import com.tools0.tenant.TenantService;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 
-/** Per-tenant bearer tokens for the MCP server. Stored as SHA-256 hashes; the token is shown once. */
+/**
+ * Bearer tokens for the MCP server. Two kinds are accepted:
+ * <ul>
+ *   <li>{@code TOOLS0_MCP_TOKEN}, the one setting every smallTech agent has (zer0 spec/agent-standard.md section 3):
+ *       the token Zer0 calls with. It acts for the configured tenant ({@code TOOLS0_TENANT_SLUG}, default
+ *       {@code smalltech}). Compared in constant time.</li>
+ *   <li>Per-tenant tokens an admin creates on the MCP page, stored as SHA-256 hashes; the token is shown once.</li>
+ * </ul>
+ */
 @Component
 public class McpTokens {
 
@@ -27,10 +38,26 @@ public class McpTokens {
     public record Created(long id, String secret) {}
 
     private final JdbcClient jdbc;
+    private final TenantService tenants;
+    /** SHA-256 of TOOLS0_MCP_TOKEN; null when it is not set. */
+    private final byte[] configuredHash;
+    private final String configuredTenantSlug;
     private final SecureRandom random = new SecureRandom();
 
+    /** Database tokens only (no TOOLS0_MCP_TOKEN). */
     public McpTokens(JdbcClient jdbc) {
+        this(jdbc, null, null, null);
+    }
+
+    @Autowired
+    public McpTokens(JdbcClient jdbc, TenantService tenants, @Value("${TOOLS0_MCP_TOKEN:}") String configuredToken,
+            @Value("${tools0.tenant.slug:smalltech}") String configuredTenantSlug) {
         this.jdbc = jdbc;
+        this.tenants = tenants;
+        String token = configuredToken == null ? "" : configuredToken.strip();
+        this.configuredHash = token.isEmpty() || tenants == null ? null : digest(token);
+        this.configuredTenantSlug = configuredTenantSlug == null || configuredTenantSlug.isBlank() ? "smalltech"
+                : configuredTenantSlug.strip();
     }
 
     public Created create(long tenantId, String name, String createdBy) {
@@ -51,8 +78,15 @@ public class McpTokens {
         return new Created(id, secret);
     }
 
-    /** The tenant a live token belongs to; marks it used. Empty for a missing, unknown or revoked token. */
+    /**
+     * The tenant a live token belongs to; marks a database token used. Empty for a missing, unknown or revoked
+     * token. {@code TOOLS0_MCP_TOKEN} maps to the configured tenant (empty if that tenant does not exist yet).
+     */
     public Optional<Long> tenantFor(String secret) {
+        if (secret != null && configuredHash != null && secret.length() <= 1000
+                && MessageDigest.isEqual(configuredHash, digest(secret))) {
+            return tenants.findBySlug(configuredTenantSlug).map(t -> t.id());
+        }
         if (secret == null || !(secret.startsWith(PREFIX) || secret.startsWith(LEGACY_PREFIX)) || secret.length() > 200) {
             return Optional.empty();
         }
@@ -90,9 +124,12 @@ public class McpTokens {
     }
 
     static String hash(String secret) {
+        return HexFormat.of().formatHex(digest(secret));
+    }
+
+    private static byte[] digest(String secret) {
         try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
-                    .digest(secret.getBytes(StandardCharsets.UTF_8)));
+            return MessageDigest.getInstance("SHA-256").digest(secret.getBytes(StandardCharsets.UTF_8));
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }

@@ -44,6 +44,9 @@ public class DocsTools {
     static final int MAX_MEMBERS = 2000;
     static final int DEFAULT_READ_CHARS = 20_000;
     static final int MAX_READ_CHARS = 100_000;
+    /** List and search tools: limit default and maximum (agent standard). */
+    static final int DEFAULT_LIMIT = 20;
+    static final int MAX_LIMIT = 50;
 
     /** A tool's outcome: a structured result, or an error message for {@code isError: true}. */
     public record Outcome(Map<String, Object> result, String error) {
@@ -115,9 +118,11 @@ public class DocsTools {
                         obj("question", obj("type", "string"), "audience", audience, "conversation", conversation,
                                 "asker_slack_id", obj("type", "string")),
                         List.of("question"), true),
-                tool("search_docs", "Keyword search over smallTech's documents. Returns titles, links and snippets.",
+                tool("search_docs", "Keyword search over smallTech's documents. Returns titles, links and snippets, "
+                                + "with total (all matches) and truncated (more matched than were returned).",
                         obj("query", obj("type", "string"), "audience", audience,
-                                "limit", obj("type", "integer", "minimum", 1, "maximum", 20)),
+                                "limit", obj("type", "integer", "minimum", 1, "maximum", MAX_LIMIT,
+                                        "default", DEFAULT_LIMIT)),
                         List.of("query"), true),
                 tool("read_document", "Read the text of one document found with search_docs.",
                         obj("document_id", obj("type", "integer"), "audience", audience,
@@ -253,7 +258,7 @@ public class DocsTools {
 
     private Outcome search(long tenantId, JsonObject args) {
         String query = requiredText(args, "query", 500);
-        int limit = Math.max(1, Math.min(20, integer(args, "limit", 8)));
+        int limit = Math.max(1, Math.min(MAX_LIMIT, integer(args, "limit", DEFAULT_LIMIT)));
         var result = knowledge.search(tenantId, audience(args), query, limit);
         List<Map<String, Object>> hits = new ArrayList<>();
         for (SearchHit h : result.hits()) {
@@ -261,7 +266,8 @@ public class DocsTools {
                     "owner", h.ownerName(), "modified_at", h.modifiedAt() == null ? null : h.modifiedAt().toString(),
                     "snippet", h.snippet()));
         }
-        return Outcome.ok(obj("hits", hits, "broadened", result.broadened()));
+        return Outcome.ok(obj("hits", hits, "total", result.total(), "truncated", result.truncated(),
+                "broadened", result.broadened()));
     }
 
     private Outcome read(long tenantId, JsonObject args) {

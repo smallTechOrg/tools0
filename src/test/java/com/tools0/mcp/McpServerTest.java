@@ -158,6 +158,44 @@ class McpServerTest extends IntegrationTest {
     }
 
     @Test
+    void theConfiguredMcpTokenActsForTheConfiguredTenant() {
+        McpTokens configured = new McpTokens(jdbc, tenants, "  zer0-calls-with-this  ", tenant.slug());
+        assertThat(configured.tenantFor("zer0-calls-with-this")).contains(tenant.id());
+        assertThat(configured.tenantFor("zer0-calls-with-thiS")).isEmpty();
+        assertThat(configured.tenantFor("")).isEmpty();
+        assertThat(configured.tenantFor(null)).isEmpty();
+        // Database tokens keep working beside it.
+        assertThat(configured.tenantFor(token)).contains(tenant.id());
+        // Unset: only database tokens.
+        assertThat(new McpTokens(jdbc, tenants, "", tenant.slug()).tenantFor("")).isEmpty();
+        // A tenant that does not exist: refused, never created.
+        assertThat(new McpTokens(jdbc, tenants, "x-token", "no-such-tenant").tenantFor("x-token")).isEmpty();
+        assertThat(tenants.findBySlug("no-such-tenant")).isEmpty();
+    }
+
+    @Test
+    void searchTakesLimitUpToFiftyAndSaysHowManyMatched() throws Exception {
+        long source = jdbc.sql("INSERT INTO source (tenant_id, kind, name) VALUES (:t, 'GOOGLE_DRIVE', 'More') RETURNING id")
+                .param("t", tenant.id()).query(Long.class).single();
+        for (int i = 0; i < 60; i++) {
+            doc(source, "w" + i, "Walrus note " + i, "The walrus count for week " + i + ".", false);
+        }
+        JsonObject defaults = call("search_docs", "{\"query\":\"walrus\"}").getAsJsonObject("structuredContent");
+        assertThat(defaults.getAsJsonArray("hits")).hasSize(20);
+        assertThat(defaults.get("total").getAsLong()).isEqualTo(60);
+        assertThat(defaults.get("truncated").getAsBoolean()).isTrue();
+        assertThat(defaults.getAsJsonArray("hits").get(0).getAsJsonObject().get("url").getAsString())
+                .startsWith("https://docs.example/");
+
+        JsonObject max = call("search_docs", "{\"query\":\"walrus\",\"limit\":500}").getAsJsonObject("structuredContent");
+        assertThat(max.getAsJsonArray("hits")).hasSize(50);
+
+        JsonObject all = call("search_docs", "{\"query\":\"refund\"}").getAsJsonObject("structuredContent");
+        assertThat(all.get("total").getAsLong()).isEqualTo(1);
+        assertThat(all.get("truncated").getAsBoolean()).isFalse();
+    }
+
+    @Test
     void initializesListsToolsAndAcceptsNotifications() throws Exception {
         JsonObject init = rpc(token, "initialize", "{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},"
                 + "\"clientInfo\":{\"name\":\"zer0\",\"version\":\"0\"}}");

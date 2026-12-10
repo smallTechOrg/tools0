@@ -23,6 +23,8 @@
 # values are never read; a dry run cannot know and says so):
 #   TOOLS0_ENCRYPTION_KEY_PREVIOUS=tools0-encryption-key-previous  (only during a key rotation; README "Rotating
 #   TOOLS0_ENCRYPTION_KEY")
+#   TOOLS0_MCP_TOKEN=tools0-mcp-token  (the bearer token Zer0 calls /mcp with; same value as Zer0's
+#   zer0-mcp-token-tools0. Per-tenant tokens in the database keep working besides it)
 # Deleting the secret (or disabling its versions) and deploying again removes the env var: --set-secrets replaces the set.
 # Everything else is a plain environment variable taken from THIS process's environment (GitHub Actions fills it from
 # the `production` environment's variables; see README "Deploying to Cloud Run"). Those values are written to a
@@ -61,6 +63,8 @@ SERVICE_URL="${SERVICE_URL:-https://tools0.smalltech.in}"  # the public domain; 
 SYNC_SCHEDULE="${SYNC_SCHEDULE:-*/15 * * * *}"
 DIGEST_SCHEDULE="${DIGEST_SCHEDULE:-0 9 * * 1}"          # Monday 09:00 (Cloud Scheduler uses 5-field cron)
 SCHEDULE_TZ="${SCHEDULE_TZ:-${TOOLS0_TIMEZONE:-UTC}}"
+# The deployed commit, shown by /health (TOOLS0_VERSION). The workflow checks out exactly the commit it deploys.
+VERSION="${TOOLS0_VERSION:-$(git -C "$(dirname "$0")/.." rev-parse --short=7 HEAD 2>/dev/null || echo dev)}"
 
 cd "$(dirname "$0")/.."    # the repo root: `--source .` and the ignore-file checks need it
 
@@ -96,7 +100,7 @@ SECRET_ENV=(TOOLS0_LLM_API_KEY=tools0-router0-api-key TOOLS0_SLACK_BOT_TOKEN=too
   TOOLS0_CRON_TOKEN=tools0-cron-token)
 # Attached only when the secret exists in Secret Manager (see resolve_optional_secrets).
 OPTIONAL_SECRET_ENV=(TOOLS0_ENCRYPTION_KEY_PREVIOUS=tools0-encryption-key-previous
-  TOOLS0_SLACK_SIGNING_SECRET=tools0-slack-signing-secret)
+  TOOLS0_SLACK_SIGNING_SECRET=tools0-slack-signing-secret TOOLS0_MCP_TOKEN=tools0-mcp-token)
 ATTACHED_SECRET_ENV=("${SECRET_ENV[@]}")
 build_set_secrets() {
   SET_SECRETS="$(for p in "${ATTACHED_SECRET_ENV[@]}"; do printf '%s:latest,' "$p"; done)"; SET_SECRETS="${SET_SECRETS%,}"
@@ -112,7 +116,8 @@ OPTIONAL_ENV=(TOOLS0_TENANT_SLUG TOOLS0_TENANT_NAME TOOLS0_MONTHLY_BUDGET_USD
 FIXED_ENV=("TOOLS0_DATABASE_URL=jdbc:postgresql://$DB_HOST:5432/$DB_NAME?sslmode=require"
   "TOOLS0_DATABASE_USER=$DB_USER" "TOOLS0_AUTO_CREATE_DATABASE=true" "TOOLS0_PUBLIC_URL=$PUBLIC_URL"
   "TOOLS0_SLACK_TRANSPORT=http" "TOOLS0_INTERNAL_SCHEDULER=false" "TOOLS0_DRIVE_SYNC_ON_STARTUP=false"
-  "TOOLS0_SYNC_JOB_NAME=$SYNC_JOB" "TOOLS0_GCP_PROJECT=$PROJECT" "TOOLS0_GCP_REGION=$REGION")
+  "TOOLS0_SYNC_JOB_NAME=$SYNC_JOB" "TOOLS0_GCP_PROJECT=$PROJECT" "TOOLS0_GCP_REGION=$REGION"
+  "TOOLS0_VERSION=$VERSION")
 # Defaults for optional values that are not set at all.
 DEFAULT_ENV=("TOOLS0_TENANT_SLUG=smalltech" "TOOLS0_TENANT_NAME=smallTech" "TOOLS0_MONTHLY_BUDGET_USD=100"
   "TOOLS0_DB_POOL_MAX=5")

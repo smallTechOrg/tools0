@@ -208,7 +208,7 @@ than a thread-local or request-scoped holder, so code cannot run for a tenant no
 | An MCP call (`/mcp`) | The per-tenant bearer token (`McpTokens`). Every `tools/call` also needs `X-Zer0-Identity`: the person's Zer0 `tenant` must map to that same tenant and their role must allow the tool (`McpIdentityGate`, spec/zer0-identity.md). |
 | A Slack event, reaction or button click | The payload's workspace (`team_id`), over Socket Mode or HTTP. `SlackGateway` looks it up in `SlackWorkspaces.byTeamId` and calls the handler with that tenant id; an event from a workspace nobody registered, or that removed tools0, is ignored (only the team id is logged). Handlers never read a tenant from anywhere else. |
 | A scheduled job (`SyncScheduler`, startup sync, weekly digest) | Loops over `TenantService.active()`. Each tenant, and within it each configured connector, is tried on its own, so one failure never stops the rest. A suspended tenant is skipped. |
-| `/` and `/health` | Pilot: the configured local tenant only (`LocalTenantResolver`), as before. Multi-tenant mode: a public landing page and `{"status":"UP"}`. They never show any tenant's name or counts beyond the pilot's own. |
+| `/` and `/health` | Pilot: the configured local tenant only (`LocalTenantResolver`), as before. Multi-tenant mode: a public landing page and `{"status":"ok","version":...}`. They never show any tenant's name or counts beyond the pilot's own. |
 
 `StatusContributor.status(tenantId)` and `SourceConnector.configured(tenantId)` take the tenant they report on;
 global components (the database, the model) ignore it.
@@ -284,7 +284,7 @@ before the DataSource exists). Slack reaches it over HTTP events (`TOOLS0_SLACK_
 digest run as Cloud Run Jobs triggered by Cloud Scheduler (`TOOLS0_INTERNAL_SCHEDULER=false`); the service and jobs run
 as the service account `tools0-run`, secrets come from Secret Manager (`--set-secrets`, version `latest`) and the other
 settings are plain environment variables from a GitHub environment. `/admin/**` and `/` need Sign in with Google via Zer0, the
-service refuses to start without the Zer0 settings, and `/health` returns only `UP`. See the README
+service refuses to start without the Zer0 settings, and `/health` returns only status and version. See the README
 section "Deploying to Cloud Run" and `deploy/deploy.sh`.
 
 **Scale to zero.** The service has request-based CPU, so CPU is throttled to almost nothing whenever no request is in

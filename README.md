@@ -545,7 +545,7 @@ unless you pass `--apply`) and the GitHub Actions workflow `.github/workflows/de
   it). Cloud Run reaches the private IP through Direct VPC egress (`--network default --subnet default --vpc-egress
   private-ranges-only`). The URL is `jdbc:postgresql://10.110.112.7:5432/tools0?sslmode=require`.
 - **Admin access.** `/admin/**` and the status page `/` need Sign in with Google via Zer0 (role `admin` for tools0);
-  `/health` is public and returns only `{"status":"UP"}`. The service refuses to start without `TOOLS0_ZER0_ISSUER`,
+  `/health` is public and returns only `{"status":"ok","version":"<short sha>"}` (503 with `"error"` when the database is down; zer0 `spec/agent-standard.md` section 4). The service refuses to start without `TOOLS0_ZER0_ISSUER`,
   `TOOLS0_ZER0_CLIENT_ID` and `TOOLS0_ZER0_CLIENT_SECRET` (see "Zer0 identity" above).
 - **Own service account.** The service and both jobs run as `tools0-run@ai-agent-boilerplate0.iam.gserviceaccount.com`
   (`SA` in the deploy script), not the default compute account. It can read only tools0's secrets and start
@@ -667,7 +667,7 @@ open `/admin/sources` on the hosted URL and connect Google Drive.
 
 ### Checking, rollback
 
-- `deploy/deploy.sh --step verify` (read-only): service URL, `curl /health` (expect `{"status":"UP"}`; the first call
+- `deploy/deploy.sh --step verify` (read-only): service URL, `curl /health` (expect `{"status":"ok","version":"<short sha>"}`; the first call
   after idle takes a few seconds), the Scheduler jobs.
 - Sign in at `/admin` with Google via Zer0 (you need the tools0 role `admin` in Zer0).
 - Rollback: `deploy/deploy.sh rollback` lists revisions; `deploy/deploy.sh --apply rollback <REVISION>` sends all traffic

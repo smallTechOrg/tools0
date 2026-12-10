@@ -37,7 +37,7 @@ class PilotModeTest extends IntegrationTest {
         String health = mvc.perform(get("/health")).andReturn().getResponse().getContentAsString();
 
         assertThat(home).contains("Knowledge agent for").contains("smallTech").doesNotContain("Add to Slack");
-        assertThat(health).contains("\"status\":\"UP\"").contains("\"tenant\":\"smallTech\"")
+        assertThat(health).contains("\"status\":\"ok\"").contains("\"tenant\":\"smallTech\"")
                 .contains("\"components\"").contains("\"documents\"");
     }
 
