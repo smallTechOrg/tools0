@@ -47,6 +47,8 @@ public final class FakeZer0 {
     public volatile int tokenStatus = 0;
     public volatile String lastTokenAuthorization;
     public volatile Map<String, String> lastTokenForm;
+    /** SMA-202: when set, the token exchange for audience github answers 400 with this description. */
+    public volatile String githubRefusal;
 
     private FakeZer0() throws IOException {
         key = newKey();
@@ -89,6 +91,7 @@ public final class FakeZer0 {
         published.keySet().removeIf(kid -> !kid.equals("k1"));
         grants.clear();
         tokenStatus = 0;
+        githubRefusal = null;
         lastTokenAuthorization = null;
         lastTokenForm = null;
     }
@@ -186,6 +189,17 @@ public final class FakeZer0 {
                 (CLIENT_ID + ":" + CLIENT_SECRET).getBytes(StandardCharsets.UTF_8));
         if (!expectedBasic.equals(lastTokenAuthorization)) {
             reply(ex, 401, "{\"error\":\"invalid_client\"}");
+            return;
+        }
+        if ("urn:ietf:params:oauth:grant-type:token-exchange".equals(form.get("grant_type"))
+                && "github".equals(form.get("audience"))) {
+            if (githubRefusal != null) {
+                reply(ex, 400, GSON.toJson(Map.of("error", "invalid_target", "error_description", githubRefusal)));
+                return;
+            }
+            reply(ex, 200, GSON.toJson(Map.of("access_token", "ghs_borrowed", "issued_token_type",
+                    "urn:ietf:params:oauth:token-type:access_token", "token_type", "Bearer", "expires_in", 3600,
+                    "scope", form.getOrDefault("scope", ""), "github_account", "smallTechOrg")));
             return;
         }
         Grant grant = grants.remove(form.getOrDefault("code", ""));

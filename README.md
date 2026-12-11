@@ -167,6 +167,20 @@ counts, and one document per open card (list, labels, members, due date, descrip
 checklists with ✓ and ☐ items, and comments). tools0 stays under Trello's rate limit and backs
 off when Trello asks it to.
 
+### GitHub (borrowed from Zer0, SMA-202)
+
+tools0 keeps no GitHub key. Zer0 holds the organisation's GitHub connection (its GitHub App) and lends tools0 a
+short-lived token per call: tools0 trades the person's `X-Zer0-Identity` at Zer0's token endpoint (audience
+`github`, scope `github:read` for reads, `github:write` for writes). Zer0 checks the person's role and the agent
+link every time, so nothing is set up here. To turn it on, in Zer0: connect GitHub at
+`/admin/t/<tenant>/connections`, then enable the agent link **tools0 → github** with the scopes to allow.
+
+MCP tools: `github_search` (issues and pull requests in the organisation), `github_get` (a pull request with
+reviewers, latest reviews and checks; an issue; or a file, by link), `github_list_prs` (open pull requests by
+repository, author or requested reviewer), `github_comment` and `github_create_issue` (editor role; posted by
+Zer0's GitHub app with the asker's name). Only repositories of the connected organisation are used.
+`TOOLS0_GITHUB_API_URL` (default `https://api.github.com`) exists for tests.
+
 ### Grain (optional)
 
 Grain needs no OAuth client, only the `TOOLS0_ENCRYPTION_KEY` from step 3. tools0 reads your

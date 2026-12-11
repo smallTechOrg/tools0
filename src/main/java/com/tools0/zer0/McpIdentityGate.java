@@ -40,7 +40,9 @@ public class McpIdentityGate {
             Map.entry("linear_update_issue", Role.EDITOR),
             Map.entry("linear_comment", Role.EDITOR),
             Map.entry("trello_update_card", Role.EDITOR),
-            Map.entry("trello_comment", Role.EDITOR));
+            Map.entry("trello_comment", Role.EDITOR),
+            Map.entry("github_comment", Role.EDITOR),
+            Map.entry("github_create_issue", Role.EDITOR));
 
     /** The outcome: allowed (with the identity, if any) or refused with a plain reason. */
     public record Decision(boolean allowed, Identity identity, String reason) {
