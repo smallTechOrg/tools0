@@ -183,6 +183,63 @@ public class Zer0Issuer {
         return idToken;
     }
 
+    /** A GitHub token borrowed from Zer0 (SMA-202). {@code account} is the connected GitHub organisation. */
+    public record GitHubToken(String value, Instant expiresAt, String account) {
+
+        @Override
+        public String toString() {
+            return "GitHubToken[account=" + account + ", expiresAt=" + expiresAt + "]";
+        }
+    }
+
+    /** Zer0 refused to lend (no link, scope, role or connection); the message is Zer0's plain sentence. */
+    public static final class Refused extends IOException {
+        public Refused(String message) {
+            super(message);
+        }
+    }
+
+    /**
+     * Trades the person's X-Zer0-Identity at Zer0's token endpoint (RFC 8693, audience github) for a GitHub
+     * installation token with these scopes ({@code github:read}, {@code github:write}). Zer0 checks the agent link,
+     * the scopes and the person's role on every call.
+     */
+    public GitHubToken borrowGitHub(String identityJwt, String scope) throws IOException {
+        String tokenEndpoint = discovery().tokenEndpoint();
+        if (tokenEndpoint == null) {
+            throw new IOException("Zer0 discovery has no token_endpoint");
+        }
+        Map<String, String> form = new LinkedHashMap<>();
+        form.put("grant_type", "urn:ietf:params:oauth:grant-type:token-exchange");
+        form.put("subject_token", identityJwt);
+        form.put("subject_token_type", "urn:ietf:params:oauth:token-type:jwt");
+        form.put("requested_token_type", "urn:ietf:params:oauth:token-type:access_token");
+        form.put("audience", "github");
+        form.put("scope", scope);
+        String basic = Base64.getEncoder().encodeToString((formEncode(props.clientId().strip()) + ":"
+                + formEncode(props.clientSecret().strip())).getBytes(StandardCharsets.UTF_8));
+        HttpRequest request = HttpRequest.newBuilder(URI.create(tokenEndpoint)).timeout(TIMEOUT)
+                .header("Authorization", "Basic " + basic)
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .header("Accept", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(form(form))).build();
+        HttpResponse<String> response = send(request);
+        JsonObject body = parse(response.body());
+        if (response.statusCode() != 200) {
+            String description = body == null ? null : text(body, "error_description");
+            if (response.statusCode() == 400 && description != null) {
+                throw new Refused(description);
+            }
+            throw new IOException("Zer0 token endpoint answered " + response.statusCode());
+        }
+        String token = body == null ? null : text(body, "access_token");
+        if (token == null) {
+            throw new IOException("Zer0 lent no GitHub token");
+        }
+        long expiresIn = body.has("expires_in") ? body.get("expires_in").getAsLong() : 300;
+        return new GitHubToken(token, clock.instant().plusSeconds(expiresIn), text(body, "github_account"));
+    }
+
     private JsonObject getJson(String url) throws IOException {
         HttpRequest request = HttpRequest.newBuilder(URI.create(url)).timeout(TIMEOUT)
                 .header("Accept", "application/json").GET().build();

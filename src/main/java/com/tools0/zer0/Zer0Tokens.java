@@ -36,7 +36,18 @@ public class Zer0Tokens {
 
     /** A verified person: who, which Zer0 tenant, and their roles for tools0 there. */
     public record Identity(String sub, String email, String name, String tenant, List<String> roles,
-            String slackUserId) {
+            String slackUserId, String token) {
+
+        /** Without the raw token (tests, sign-in). */
+        public Identity(String sub, String email, String name, String tenant, List<String> roles, String slackUserId) {
+            this(sub, email, name, tenant, roles, slackUserId, null);
+        }
+
+        /** The raw identity JWT is never printed. */
+        @Override
+        public String toString() {
+            return "Identity[sub=" + sub + ", tenant=" + tenant + ", roles=" + roles + "]";
+        }
 
         /** True when the person holds at least this role (viewer < editor < admin). */
         public boolean atLeast(Role needed) {
@@ -91,7 +102,9 @@ public class Zer0Tokens {
         if (!IDENTITY_TYP.equals(text(claims, "typ"))) {
             throw new Invalid("wrong typ");
         }
-        return identity(claims);
+        Identity who = identity(claims);
+        // Kept so tools can trade it at Zer0 for borrowed access (SMA-202: GitHub), never logged.
+        return new Identity(who.sub(), who.email(), who.name(), who.tenant(), who.roles(), who.slackUserId(), jwt);
     }
 
     /** An ID token from the sign-in: {@code aud} = our client id, and the nonce we sent. */

@@ -81,12 +81,14 @@ public class DocsTools {
     private final com.tools0.stale.StaleDocs staleDocs;
     private final GoogleFileTools googleFiles;
     private final TrackerTools trackers;
+    private final GitHubTools github;
 
     public DocsTools(Agent agent, KnowledgeSearch knowledge, ConversationRepository conversations,
             InteractionRepository interactions, FeedbackRepository feedback, CorrectionRepository corrections,
             BudgetService budget, TenantService tenants, ToolActions actions, DriveActions driveActions,
             GmailActions gmailActions, com.tools0.stale.StaleDocs staleDocs, GoogleFileTools googleFiles,
-            TrackerTools trackers) {
+            TrackerTools trackers, GitHubTools github) {
+        this.github = github;
         this.googleFiles = googleFiles;
         this.trackers = trackers;
         this.agent = agent;
@@ -112,6 +114,7 @@ public class DocsTools {
         all.addAll(gmailActions.definitions());
         all.addAll(googleFiles.definitions());
         all.addAll(trackers.definitions());
+        all.addAll(github.definitions());
         return all;
     }
 
@@ -189,6 +192,7 @@ public class DocsTools {
                         : GmailActions.NAMES.contains(name) ? gmailActions.call(tenantId, name, args, who)
                         : GoogleFileTools.NAMES.contains(name) ? googleFiles.call(tenantId, name, args, who)
                         : TrackerTools.NAMES.contains(name) ? trackers.call(tenantId, name, args)
+                        : GitHubTools.NAMES.contains(name) ? github.call(tenantId, name, args, who)
                         : Outcome.fail("Unknown tool: " + name);
             };
         } catch (BadArgument e) {
