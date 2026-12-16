@@ -91,6 +91,8 @@ class ToolActionsMcpTest extends IntegrationTest {
 
         assertThat(readOnly).containsEntry("ask_docs", true).containsEntry("search_docs", true)
                 .containsEntry("read_document", true).containsEntry("linear_list_teams", true)
+                .containsEntry("linear_list_projects", true).containsEntry("linear_list_issues", true)
+                .containsEntry("github_pr_files", true).containsEntry("github_compare", true)
                 .containsEntry("trello_list_boards", true).containsEntry("linear_create_issue", false)
                 .containsEntry("trello_create_card", false).containsEntry("record_feedback", false)
                 .containsEntry("drive_create_file", false).containsEntry("drive_copy_file", false)
@@ -132,6 +134,54 @@ class ToolActionsMcpTest extends IntegrationTest {
         JsonObject unknown = call("linear_create_issue", "{\"team\":\"Marketing\",\"title\":\"x\"}");
         assertThat(unknown.get("isError").getAsBoolean()).isTrue();
         assertThat(unknown.toString()).contains("linear_list_teams");
+    }
+
+    @Test
+    void createsAnIssueInAProjectAssignedToTheAsker() throws Exception {
+        linearConnection.connect(tenant.id(), "Acme", FakeLinearClient.GOOD_KEY);
+        linear.projects.add(FakeLinearClient.project("p-zer0", "Zer0", Instant.now()));
+        linear.userIds.put("ina@smalltech.in", "u-ina");
+
+        assertThat(call("linear_list_projects", "{\"team\":\"ENG\"}").toString()).contains("p-zer0");
+        JsonObject made = call("linear_create_issue",
+                "{\"team\":\"ENG\",\"title\":\"Fix login\",\"project\":\"zer0\",\"assignee\":\"me\"}")
+                .getAsJsonObject("structuredContent");
+
+        assertThat(made.get("project").getAsString()).isEqualTo("Zer0");
+        assertThat(made.get("assignee").getAsString()).isEqualTo("ina@smalltech.in");
+        assertThat(linear.creates.get(0).projectId()).isEqualTo("p-zer0");
+        assertThat(linear.creates.get(0).assigneeId()).isEqualTo("u-ina");
+
+        JsonObject noProject = call("linear_create_issue",
+                "{\"team\":\"ENG\",\"title\":\"x\",\"project\":\"Marketing\"}");
+        assertThat(noProject.get("isError").getAsBoolean()).isTrue();
+        assertThat(noProject.toString()).contains("linear_list_projects");
+        assertThat(linear.creates).hasSize(1);
+    }
+
+    @Test
+    void listsTheIssuesAssignedToTheAsker() throws Exception {
+        linearConnection.connect(tenant.id(), "Acme", FakeLinearClient.GOOD_KEY);
+        linear.issueInfos.put("ENG-1", new com.tools0.source.linear.LinearClient.IssueInfo("i1", "ENG-1", "Mine",
+                "https://linear.app/x/ENG-1", "In Progress", "started", "ina@smalltech.in", Instant.now(), null,
+                "team-eng", "Zer0", 2));
+        linear.issueInfos.put("ENG-2", new com.tools0.source.linear.LinearClient.IssueInfo("i2", "ENG-2", "Theirs",
+                "https://linear.app/x/ENG-2", "Todo", "unstarted", "bo@smalltech.in", Instant.now(), null,
+                "team-eng"));
+
+        JsonObject mine = call("linear_list_issues", "{\"assignee\":\"me\"}").getAsJsonObject("structuredContent");
+        assertThat(mine.get("count").getAsInt()).isEqualTo(1);
+        assertThat(mine.toString()).contains("ENG-1").contains("Zer0").doesNotContain("ENG-2");
+        assertThat(linear.listFilters.get(0).open()).isTrue();
+        assertThat(linear.listFilters.get(0).assigneeEmail()).isEqualTo("ina@smalltech.in");
+
+        call("linear_list_issues", "{\"state\":\"all\",\"updated_since\":\"2026-12-01\"}");
+        assertThat(linear.listFilters.get(1).open()).isNull();
+        assertThat(linear.listFilters.get(1).updatedSince()).isEqualTo(Instant.parse("2026-12-01T00:00:00Z"));
+
+        JsonObject bad = call("linear_list_issues", "{\"assignee\":\"somebody\"}");
+        assertThat(bad.get("isError").getAsBoolean()).isTrue();
+        assertThat(bad.toString()).contains("\\\"me\\\" or an email");
     }
 
     @Test

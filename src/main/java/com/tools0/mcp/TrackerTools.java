@@ -88,13 +88,16 @@ public class TrackerTools {
                                 + "state type), assignee, last update and due date. Read-only.",
                         DocsTools.obj("issue", issue, "asker_slack_id", asker), List.of("issue"), true),
                 DocsTools.tool(LINEAR_UPDATE, "Change an existing Linear issue: its state (by name, e.g. Done), "
-                                + "assignee (by email), priority (0 none, 1 urgent to 4 low), labels to add (by name) "
-                                + "or due date. Give only what should change. Never changes the title or description "
+                                + "assignee (by email, or \"me\"), project (by name), priority (0 none, 1 urgent "
+                                + "to 4 low), labels to add (by name) or due date. Give only what should change. Never changes the title or description "
                                 + "and never removes labels. Changes Linear: only call it after the person has said "
                                 + "what to change.",
                         DocsTools.obj("issue", issue,
                                 "state", DocsTools.obj("type", "string", "description", "Workflow state name"),
-                                "assignee_email", DocsTools.obj("type", "string"),
+                                "assignee_email", DocsTools.obj("type", "string", "description",
+                                        "Email, or \"me\" for the person asking"),
+                                "project", DocsTools.obj("type", "string", "description",
+                                        "Project name or id to move the issue to"),
                                 "priority", DocsTools.obj("type", "integer", "minimum", 0, "maximum", 4),
                                 "labels_add", DocsTools.obj("type", "array", "items", DocsTools.obj("type", "string"),
                                         "maxItems", MAX_NAMES, "description", "Label names to add"),
@@ -133,6 +136,11 @@ public class TrackerTools {
     }
 
     DocsTools.Outcome call(long tenantId, String name, JsonObject args) {
+        return call(tenantId, name, args, null);
+    }
+
+    /** {@code who}: the verified caller, for "me" as the assignee (SMA-234); may be null. */
+    DocsTools.Outcome call(long tenantId, String name, JsonObject args, com.tools0.zer0.Zer0Tokens.Identity who) {
         if (!NAMES.contains(name)) {
             return DocsTools.Outcome.fail("Unknown tool: " + name);
         }
@@ -140,7 +148,7 @@ public class TrackerTools {
         try {
             return switch (name) {
                 case LINEAR_GET -> linearGet(tenantId, args);
-                case LINEAR_UPDATE -> linearUpdate(tenantId, args);
+                case LINEAR_UPDATE -> linearUpdate(tenantId, args, who);
                 case LINEAR_COMMENT -> linearComment(tenantId, args);
                 case TRELLO_GET -> trelloGet(tenantId, args);
                 case TRELLO_UPDATE -> trelloUpdate(tenantId, args);
@@ -187,10 +195,12 @@ public class TrackerTools {
                 "updated_at", i.updatedAt() == null ? null : i.updatedAt().toString(), "due_date", i.dueDate()));
     }
 
-    private DocsTools.Outcome linearUpdate(long tenantId, JsonObject args) throws IOException {
+    private DocsTools.Outcome linearUpdate(long tenantId, JsonObject args, com.tools0.zer0.Zer0Tokens.Identity who)
+            throws IOException {
         String identifier = linearIdentifier(DocsTools.requiredText(args, "issue", MAX_REF));
         String stateName = optional(args, "state", 200);
-        String assignee = optional(args, "assignee_email", 320);
+        String assignee = ToolActions.me(optional(args, "assignee_email", 320), who);
+        String projectRef = optional(args, "project", 200);
         Integer priority = null;
         if (args.has("priority") && !args.get("priority").isJsonNull()) {
             priority = DocsTools.integer(args, "priority", -1);
@@ -207,9 +217,10 @@ public class TrackerTools {
                 throw new DocsTools.BadArgument("due_date must be YYYY-MM-DD");
             }
         }
-        if (stateName == null && assignee == null && priority == null && labelNames.isEmpty() && due == null) {
-            throw new DocsTools.BadArgument("Nothing to change: give state, assignee_email, priority, labels_add or "
-                    + "due_date");
+        if (stateName == null && assignee == null && priority == null && labelNames.isEmpty() && due == null
+                && projectRef == null) {
+            throw new DocsTools.BadArgument("Nothing to change: give state, assignee_email, priority, labels_add, "
+                    + "due_date or project");
         }
         String key = linearKey(tenantId);
         LinearClient.IssueInfo current = issue(key, identifier);
@@ -248,11 +259,21 @@ public class TrackerTools {
                 labelIds.add(label.get().id());
             }
         }
+        String projectId = null;
+        if (projectRef != null) {
+            Optional<LinearClient.Project> project = ToolActions.project(linear, key, List.of(current.teamId()),
+                    projectRef);
+            if (project.isEmpty()) {
+                return DocsTools.Outcome.fail("No Linear project matches '" + projectRef + "' for " + identifier
+                        + ". Use linear_list_projects.");
+            }
+            projectId = project.get().id();
+        }
         LinearClient.IssueInfo updated = linear.updateIssue(key, current.id(),
-                new LinearClient.IssueChange(stateId, assigneeId, priority, labelIds, due));
+                new LinearClient.IssueChange(stateId, assigneeId, priority, labelIds, due, projectId));
         log.info("Linear issue {} updated for tenant {} over MCP", updated.identifier(), tenantId);
         return DocsTools.Outcome.ok(DocsTools.obj("identifier", updated.identifier(), "url", updated.url(),
-                "title", updated.title(), "state", updated.state()));
+                "title", updated.title(), "state", updated.state(), "project", updated.projectName()));
     }
 
     private DocsTools.Outcome linearComment(long tenantId, JsonObject args) throws IOException {

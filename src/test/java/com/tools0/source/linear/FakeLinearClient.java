@@ -12,7 +12,16 @@ import java.util.concurrent.CopyOnWriteArrayList;
 /** An in-memory Linear. Records every key it is called with and every issue it is asked to create. */
 public class FakeLinearClient implements LinearClient {
 
-    public record CreateCall(String apiKey, String teamId, String title, String description, Integer priority) {}
+    public record CreateCall(String apiKey, String teamId, String title, String description, Integer priority,
+            String projectId, String assigneeId) {
+
+        public CreateCall(String apiKey, String teamId, String title, String description, Integer priority) {
+            this(apiKey, teamId, title, description, priority, null, null);
+        }
+    }
+
+    /** The filters {@link #listIssues} was called with. */
+    public final List<IssueFilter> listFilters = new CopyOnWriteArrayList<>();
 
     public static final String GOOD_KEY = "lin_api_good_key_123";
 
@@ -42,6 +51,7 @@ public class FakeLinearClient implements LinearClient {
         docs.clear();
         keysSeen.clear();
         creates.clear();
+        listFilters.clear();
         readFailure = null;
         createFailure = null;
         createResult = new Created("ENG-99", "https://linear.app/acme/issue/ENG-99");
@@ -103,12 +113,29 @@ public class FakeLinearClient implements LinearClient {
     @Override
     public Created createIssue(String apiKey, String teamId, String title, String description, Integer priority)
             throws IOException {
+        return createIssue(apiKey, teamId, title, description, priority, null, null);
+    }
+
+    @Override
+    public Created createIssue(String apiKey, String teamId, String title, String description, Integer priority,
+            String projectId, String assigneeId) throws IOException {
         keysSeen.add(apiKey);
-        creates.add(new CreateCall(apiKey, teamId, title, description, priority));
+        creates.add(new CreateCall(apiKey, teamId, title, description, priority, projectId, assigneeId));
         if (createFailure != null) {
             throw createFailure;
         }
         return createResult;
+    }
+
+    /** Issues from {@link #issueInfos} whose assignee and team match the filter (state and dates are not checked). */
+    @Override
+    public List<IssueInfo> listIssues(String apiKey, IssueFilter filter, int limit) throws IOException {
+        keysSeen.add(apiKey);
+        listFilters.add(filter);
+        return issueInfos.values().stream()
+                .filter(i -> filter.assigneeEmail() == null || filter.assigneeEmail().equalsIgnoreCase(i.assigneeEmail()))
+                .filter(i -> filter.teamId() == null || filter.teamId().equals(i.teamId()))
+                .limit(limit).toList();
     }
 
     /** Issues {@link #issue(String, String)} finds, by identifier. */
