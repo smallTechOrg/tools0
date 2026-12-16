@@ -146,3 +146,23 @@ Annotations: the read tools (`ask_docs`, `search_docs`, `read_document`, `linear
 
 tools0's own Slack bot keeps its confirm-gated Linear and Trello drafts (C7) and has no Drive write tools
 (spec/agent.md).
+
+## SMA-234: "me", Linear projects, reading GitHub
+
+- **"me".** `linear_list_issues` (`assignee`), `linear_create_issue` (`assignee`) and `linear_update_issue`
+  (`assignee_email`) accept `"me"`, `"myself"` or `"I"`. tools0 replaces it with the email of the verified
+  X-Zer0-Identity. With no identity email, the call is refused with a plain reason. Anything else must be an email.
+- **Linear.**
+  - `linear_list_projects` (optional `team`): read-only.
+  - `linear_list_issues` (`assignee`, `team`, `project`, `state` open|closed|all with open as the default,
+    `updated_since` YYYY-MM-DD, `limit` ≤ 100): read-only, most recently updated first, and `truncated` when there
+    are more.
+  - `linear_create_issue` takes `project` (name or id, matched within the team) and `assignee`.
+  - `linear_update_issue` takes `project` to move an issue.
+- **GitHub (all read-only, `github:read`).**
+  - `github_pr_files`: changed files with patches, an optional `path` filter, and diff budgets of 40,000 characters
+    in total and 8,000 per file. Cut patches are marked `patch_truncated`.
+  - `github_pr_commits`: up to 100 commits.
+  - `github_comments`: conversation comments, plus inline review comments for a PR (the last 60 of each).
+  - `github_read`: a file, or a folder listing, at a ref. Paths containing `..` are refused.
+  - `github_compare`: `base...head`, with branch slashes kept raw.

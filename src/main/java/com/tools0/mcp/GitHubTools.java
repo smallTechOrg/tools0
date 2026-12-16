@@ -46,7 +46,13 @@ public class GitHubTools {
     public static final String LIST_PRS = "github_list_prs";
     public static final String COMMENT = "github_comment";
     public static final String CREATE_ISSUE = "github_create_issue";
-    static final Set<String> NAMES = Set.of(SEARCH, GET, LIST_PRS, COMMENT, CREATE_ISSUE);
+    public static final String PR_FILES = "github_pr_files";
+    public static final String PR_COMMITS = "github_pr_commits";
+    public static final String COMMENTS = "github_comments";
+    public static final String READ_PATH = "github_read";
+    public static final String COMPARE = "github_compare";
+    static final Set<String> NAMES = Set.of(SEARCH, GET, LIST_PRS, COMMENT, CREATE_ISSUE, PR_FILES, PR_COMMITS,
+            COMMENTS, READ_PATH, COMPARE);
     static final String READ = "github:read";
     static final String WRITE = "github:write";
 
@@ -58,6 +64,15 @@ public class GitHubTools {
     static final int MAX_TEXT = 2_000;
     static final int DEFAULT_LIMIT = 10;
     static final int MAX_LIMIT = 30;
+    /** Diff text in one answer, all files together, and per file (SMA-234). */
+    static final int MAX_DIFF_CHARS = 40_000;
+    static final int MAX_FILE_DIFF_CHARS = 8_000;
+    /** At most this many changed files, commits or comments are read (GitHub pages of 100). */
+    static final int MAX_FILES = 300;
+    static final int MAX_COMMITS = 100;
+    static final int MAX_COMMENTS = 60;
+    static final int MAX_DIR_ENTRIES = 200;
+    private static final Pattern REF = Pattern.compile("[A-Za-z0-9._/@^~-]{1,200}");
 
     private static final Pattern ITEM_URL = Pattern.compile(
             "^https?://(?:www\\.)?github\\.com/([A-Za-z0-9-]{1,39})/([A-Za-z0-9._-]{1,100})/(pull|issues)/(\\d{1,9})(?:[/?#].*)?$");
@@ -146,7 +161,45 @@ public class GitHubTools {
                                 "labels", DocsTools.obj("type", "array", "items", DocsTools.obj("type", "string"),
                                         "maxItems", 10),
                                 "asker_slack_id", asker),
-                        List.of("repo", "title"), false));
+                        List.of("repo", "title"), false),
+                DocsTools.tool(PR_FILES, "The files a pull request changes, each with its status, lines added and "
+                                + "removed, and its diff (patch). Long diffs are cut and marked truncated; give path to "
+                                + "see only the files whose path contains it. Read-only.",
+                        DocsTools.obj("url", pr(), "path", DocsTools.obj("type", "string", "maxLength", 300,
+                                        "description", "Only files whose path contains this"),
+                                "asker_slack_id", asker),
+                        List.of("url"), true),
+                DocsTools.tool(PR_COMMITS, "The commits of a pull request, oldest first: short sha, first line of the "
+                                + "message, author and date. Read-only.",
+                        DocsTools.obj("url", pr(), "asker_slack_id", asker), List.of("url"), true),
+                DocsTools.tool(COMMENTS, "The discussion on a pull request or issue: its comments and, for a pull "
+                                + "request, the inline review comments on code (file, line, author, text). Newest "
+                                + "last. Read-only.",
+                        DocsTools.obj("url", item, "asker_slack_id", asker), List.of("url"), true),
+                DocsTools.tool(READ_PATH, "Read a file, or list a folder, in a repository of the company's "
+                                + "organisation, at a branch, tag or commit (default: the default branch). Read-only.",
+                        DocsTools.obj("repo", repo,
+                                "path", DocsTools.obj("type", "string", "maxLength", 500, "description",
+                                        "File or folder path; empty for the repository root"),
+                                "ref", DocsTools.obj("type", "string", "maxLength", 200, "description",
+                                        "Branch, tag or commit sha"),
+                                "asker_slack_id", asker),
+                        List.of("repo"), true),
+                DocsTools.tool(COMPARE, "Compare two branches, tags or commits of a repository: how far ahead and "
+                                + "behind, the commits, and the changed files with their diffs (cut when long). "
+                                + "Read-only.",
+                        DocsTools.obj("repo", repo,
+                                "base", DocsTools.obj("type", "string", "maxLength", 200),
+                                "head", DocsTools.obj("type", "string", "maxLength", 200),
+                                "path", DocsTools.obj("type", "string", "maxLength", 300,
+                                        "description", "Only files whose path contains this"),
+                                "asker_slack_id", asker),
+                        List.of("repo", "base", "head"), true));
+    }
+
+    private static Map<String, Object> pr() {
+        return DocsTools.obj("type", "string", "maxLength", MAX_REF, "description",
+                "Link to a pull request (https://github.com/<owner>/<repo>/pull/<n>)");
     }
 
     DocsTools.Outcome call(long tenantId, String name, JsonObject args, Zer0Tokens.Identity who) {
@@ -165,6 +218,11 @@ public class GitHubTools {
                 case SEARCH -> search(token, org, args);
                 case GET -> get(token, org, args);
                 case LIST_PRS -> listPrs(token, org, args);
+                case PR_FILES -> prFiles(token, org, args);
+                case PR_COMMITS -> prCommits(token, org, args);
+                case COMMENTS -> comments(token, org, args);
+                case READ_PATH -> readPath(token, org, args);
+                case COMPARE -> compare(token, org, args);
                 case COMMENT -> comment(token, org, args, who);
                 default -> createIssue(token, org, args, who);
             };
@@ -345,6 +403,215 @@ public class GitHubTools {
         log.info("GitHub issue created: sub={} repo={}/{} number={}", who.sub(), r[0], r[1], num(issue, "number"));
         return DocsTools.Outcome.ok(DocsTools.obj("url", str(issue, "html_url"), "number", num(issue, "number"),
                 "title", str(issue, "title"), "repo", r[0] + "/" + r[1]));
+    }
+
+    // ---- reading code and reviews (SMA-234) ----
+
+    /** {owner, repo, number} of a pull request link in the connected organisation. */
+    private static String[] prLink(JsonObject args, boolean issuesToo) {
+        Matcher m = ITEM_URL.matcher(DocsTools.requiredText(args, "url", MAX_REF));
+        if (!m.matches() || (!issuesToo && !"pull".equals(m.group(3)))) {
+            throw new DocsTools.BadArgument(issuesToo ? "url must be a GitHub pull request or issue link"
+                    : "url must be a GitHub pull request link");
+        }
+        return new String[] {m.group(1), m.group(2), m.group(4), m.group(3)};
+    }
+
+    private DocsTools.Outcome prFiles(Zer0Issuer.GitHubToken t, String org, JsonObject args) throws IOException {
+        String[] pr = prLink(args, false);
+        sameOrg(pr[0], org);
+        String base = "/repos/" + pr[0] + "/" + pr[1] + "/pulls/" + pr[2] + "/files?per_page=100&page=";
+        List<JsonObject> files = new ArrayList<>();
+        for (int page = 1; files.size() < MAX_FILES; page++) {
+            JsonArray batch = request(t, "GET", base + page, null).getAsJsonArray();
+            batch.forEach(e -> files.add(e.getAsJsonObject()));
+            if (batch.size() < 100) {
+                break;
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<>(diffFiles(files, DocsTools.text(args, "path")));
+        out.put("url", "https://github.com/" + pr[0] + "/" + pr[1] + "/pull/" + pr[2]);
+        return DocsTools.Outcome.ok(out);
+    }
+
+    /** Changed files with their patches, within the diff budget; {@code path} keeps files whose path contains it. */
+    static Map<String, Object> diffFiles(List<JsonObject> files, String path) {
+        String wanted = path == null || path.isBlank() ? null : path.strip();
+        List<Map<String, Object>> out = new ArrayList<>();
+        int budget = MAX_DIFF_CHARS;
+        boolean truncated = false;
+        int additions = 0;
+        int deletions = 0;
+        for (JsonObject f : files) {
+            String name = str(f, "filename");
+            additions += num(f, "additions") == null ? 0 : num(f, "additions").intValue();
+            deletions += num(f, "deletions") == null ? 0 : num(f, "deletions").intValue();
+            if (wanted != null && (name == null || !name.contains(wanted))) {
+                continue;
+            }
+            String patch = str(f, "patch");
+            boolean cut = false;
+            if (patch != null) {
+                int room = Math.min(MAX_FILE_DIFF_CHARS, Math.max(0, budget));
+                if (patch.length() > room) {
+                    patch = room == 0 ? null : patch.substring(0, room);
+                    cut = true;
+                }
+                budget -= patch == null ? 0 : patch.length();
+            }
+            truncated |= cut;
+            Map<String, Object> file = new LinkedHashMap<>(DocsTools.obj("path", name, "status", str(f, "status"),
+                    "additions", num(f, "additions"), "deletions", num(f, "deletions"), "patch", patch));
+            if (str(f, "previous_filename") != null) {
+                file.put("previous_path", str(f, "previous_filename"));
+            }
+            if (cut) {
+                file.put("patch_truncated", true);
+            }
+            if (str(f, "patch") == null && !"removed".equals(str(f, "status"))) {
+                file.put("note", "no diff shown (binary or too large for GitHub)");
+            }
+            out.add(file);
+        }
+        return DocsTools.obj("files", out, "file_count", files.size(), "additions", additions,
+                "deletions", deletions, "truncated", truncated || files.size() >= MAX_FILES);
+    }
+
+    private DocsTools.Outcome prCommits(Zer0Issuer.GitHubToken t, String org, JsonObject args) throws IOException {
+        String[] pr = prLink(args, false);
+        sameOrg(pr[0], org);
+        JsonArray commits = request(t, "GET", "/repos/" + pr[0] + "/" + pr[1] + "/pulls/" + pr[2]
+                + "/commits?per_page=" + MAX_COMMITS, null).getAsJsonArray();
+        List<Map<String, Object>> out = new ArrayList<>();
+        commits.forEach(e -> out.add(commit(e.getAsJsonObject())));
+        return DocsTools.Outcome.ok(DocsTools.obj("commits", out, "truncated", commits.size() >= MAX_COMMITS));
+    }
+
+    private static Map<String, Object> commit(JsonObject c) {
+        JsonObject inner = c.has("commit") && c.get("commit").isJsonObject() ? c.getAsJsonObject("commit")
+                : new JsonObject();
+        JsonObject author = inner.has("author") && inner.get("author").isJsonObject() ? inner.getAsJsonObject("author")
+                : new JsonObject();
+        String message = str(inner, "message");
+        String sha = str(c, "sha");
+        return DocsTools.obj("sha", sha == null ? null : sha.substring(0, Math.min(7, sha.length())),
+                "message", message == null ? null : clip(message.lines().findFirst().orElse("")),
+                "author", login(c, "author") != null ? login(c, "author") : str(author, "name"),
+                "date", str(author, "date"), "url", str(c, "html_url"));
+    }
+
+    private DocsTools.Outcome comments(Zer0Issuer.GitHubToken t, String org, JsonObject args) throws IOException {
+        String[] item = prLink(args, true);
+        sameOrg(item[0], org);
+        String repoPath = "/repos/" + item[0] + "/" + item[1];
+        List<Map<String, Object>> discussion = new ArrayList<>();
+        JsonArray issueComments = request(t, "GET", repoPath + "/issues/" + item[2] + "/comments?per_page=100", null)
+                .getAsJsonArray();
+        for (JsonElement e : issueComments) {
+            JsonObject c = e.getAsJsonObject();
+            discussion.add(DocsTools.obj("author", login(c, "user"), "created_at", str(c, "created_at"),
+                    "text", clip(str(c, "body")), "url", str(c, "html_url")));
+        }
+        List<Map<String, Object>> review = new ArrayList<>();
+        int reviewTotal = 0;
+        if ("pull".equals(item[3])) {
+            JsonArray inline = request(t, "GET", repoPath + "/pulls/" + item[2] + "/comments?per_page=100", null)
+                    .getAsJsonArray();
+            reviewTotal = inline.size();
+            for (JsonElement e : inline) {
+                JsonObject c = e.getAsJsonObject();
+                Long line = num(c, "line") != null ? num(c, "line") : num(c, "original_line");
+                review.add(DocsTools.obj("path", str(c, "path"), "line", line, "author", login(c, "user"),
+                        "created_at", str(c, "created_at"), "text", clip(str(c, "body")),
+                        "in_reply_to", num(c, "in_reply_to_id"), "url", str(c, "html_url")));
+            }
+        }
+        boolean truncated = discussion.size() > MAX_COMMENTS || review.size() > MAX_COMMENTS
+                || issueComments.size() >= 100 || reviewTotal >= 100;
+        return DocsTools.Outcome.ok(DocsTools.obj("comments", last(discussion), "review_comments", last(review),
+                "truncated", truncated));
+    }
+
+    private static List<Map<String, Object>> last(List<Map<String, Object>> items) {
+        return items.size() <= MAX_COMMENTS ? items : items.subList(items.size() - MAX_COMMENTS, items.size());
+    }
+
+    private DocsTools.Outcome readPath(Zer0Issuer.GitHubToken t, String org, JsonObject args) throws IOException {
+        String[] r = repo(DocsTools.requiredText(args, "repo", 140), org);
+        String path = DocsTools.text(args, "path");
+        path = path == null ? "" : path.strip().replaceAll("^/+|/+$", "");
+        if (path.length() > 500 || path.contains("..") || path.contains("?") || path.contains("#")) {
+            throw new DocsTools.BadArgument("path must be a plain file or folder path");
+        }
+        String ref = ref(DocsTools.text(args, "ref"), "ref", false);
+        String encoded = String.join("/", java.util.Arrays.stream(path.split("/")).filter(p -> !p.isEmpty())
+                .map(p -> URLEncoder.encode(p, StandardCharsets.UTF_8).replace("+", "%20")).toList());
+        JsonElement e = request(t, "GET", "/repos/" + r[0] + "/" + r[1] + "/contents"
+                + (encoded.isEmpty() ? "" : "/" + encoded)
+                + (ref == null ? "" : "?ref=" + URLEncoder.encode(ref, StandardCharsets.UTF_8)), null);
+        if (e.isJsonArray()) {
+            List<Map<String, Object>> entries = new ArrayList<>();
+            for (JsonElement x : e.getAsJsonArray()) {
+                if (entries.size() >= MAX_DIR_ENTRIES) {
+                    break;
+                }
+                JsonObject o = x.getAsJsonObject();
+                entries.add(DocsTools.obj("name", str(o, "name"), "path", str(o, "path"), "type", str(o, "type"),
+                        "size", num(o, "size")));
+            }
+            return DocsTools.Outcome.ok(DocsTools.obj("kind", "folder", "repo", r[0] + "/" + r[1], "path", path,
+                    "ref", ref, "entries", entries, "truncated", e.getAsJsonArray().size() > MAX_DIR_ENTRIES));
+        }
+        JsonObject o = e.getAsJsonObject();
+        if (!"file".equals(str(o, "type")) || str(o, "content") == null) {
+            throw new Refused(TrackerTools.NOT_FOUND, "That path is not a file tools0 can read (it may be a "
+                    + "submodule, a link, or larger than 1 MB).");
+        }
+        String content = new String(Base64.getMimeDecoder().decode(str(o, "content")), StandardCharsets.UTF_8);
+        boolean truncated = content.length() > MAX_FILE_CHARS;
+        return DocsTools.Outcome.ok(DocsTools.obj("kind", "file", "repo", r[0] + "/" + r[1], "path", str(o, "path"),
+                "ref", ref, "url", str(o, "html_url"), "size", num(o, "size"),
+                "content", truncated ? content.substring(0, MAX_FILE_CHARS) : content, "truncated", truncated));
+    }
+
+    private DocsTools.Outcome compare(Zer0Issuer.GitHubToken t, String org, JsonObject args) throws IOException {
+        String[] r = repo(DocsTools.requiredText(args, "repo", 140), org);
+        String base = ref(DocsTools.text(args, "base"), "base", true);
+        String head = ref(DocsTools.text(args, "head"), "head", true);
+        JsonObject c = request(t, "GET", "/repos/" + r[0] + "/" + r[1] + "/compare/"
+                + pathRef(base) + "..." + pathRef(head) + "?per_page=100", null).getAsJsonObject();
+        List<JsonObject> files = new ArrayList<>();
+        array(c, "files").forEach(e -> files.add(e.getAsJsonObject()));
+        List<Map<String, Object>> commits = new ArrayList<>();
+        JsonArray all = array(c, "commits");
+        for (int i = Math.max(0, all.size() - MAX_COMMITS); i < all.size(); i++) {
+            commits.add(commit(all.get(i).getAsJsonObject()));
+        }
+        Map<String, Object> out = new LinkedHashMap<>(DocsTools.obj("repo", r[0] + "/" + r[1], "base", base,
+                "head", head, "status", str(c, "status"), "ahead_by", num(c, "ahead_by"),
+                "behind_by", num(c, "behind_by"), "total_commits", num(c, "total_commits"), "commits", commits,
+                "url", str(c, "html_url")));
+        out.putAll(diffFiles(files, DocsTools.text(args, "path")));
+        return DocsTools.Outcome.ok(out);
+    }
+
+    /** A ref inside a URL path: encoded, but a branch's slashes stay slashes (GitHub expects them raw). */
+    private static String pathRef(String ref) {
+        return URLEncoder.encode(ref, StandardCharsets.UTF_8).replace("%2F", "/");
+    }
+
+    private static String ref(String value, String field, boolean required) {
+        if (value == null || value.isBlank()) {
+            if (required) {
+                throw new DocsTools.BadArgument(field + " is required");
+            }
+            return null;
+        }
+        String v = value.strip();
+        if (!REF.matcher(v).matches() || v.contains("..")) {
+            throw new DocsTools.BadArgument(field + " must be a branch, tag or commit sha");
+        }
+        return v;
     }
 
     // ---- helpers ----

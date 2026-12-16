@@ -72,7 +72,22 @@ public interface LinearClient {
             String assigneeEmail,
             Instant updatedAt,
             String dueDate,
-            String teamId) {}
+            String teamId,
+            String projectName,
+            Integer priority) {
+
+        public IssueInfo(String id, String identifier, String title, String url, String state, String stateType,
+                String assigneeEmail, Instant updatedAt, String dueDate, String teamId) {
+            this(id, identifier, title, url, state, stateType, assigneeEmail, updatedAt, dueDate, teamId, null, null);
+        }
+    }
+
+    /**
+     * Which issues to list (SMA-234); null fields do not filter. {@code assigneeEmail}: whose issues. {@code open}:
+     * true for issues not completed or canceled, false for only those, null for both. {@code updatedSince}: changed on
+     * or after this instant.
+     */
+    record IssueFilter(String teamId, String projectId, String assigneeEmail, Boolean open, Instant updatedSince) {}
 
     /** A workflow state of a team. */
     record WorkflowState(String id, String name, String type) {}
@@ -84,7 +99,13 @@ public interface LinearClient {
      * (none removed). {@code dueDate} is YYYY-MM-DD.
      */
     record IssueChange(String stateId, String assigneeId, Integer priority, List<String> addLabelIds,
-                       String dueDate) {}
+                       String dueDate, String projectId) {
+
+        public IssueChange(String stateId, String assigneeId, Integer priority, List<String> addLabelIds,
+                String dueDate) {
+            this(stateId, assigneeId, priority, addLabelIds, dueDate, null);
+        }
+    }
 
     Viewer viewer(String apiKey) throws IOException;
 
@@ -105,6 +126,23 @@ public interface LinearClient {
     /** Creates an issue. {@code priority} is Linear's number (1 urgent to 4 low, 0 none), or null to leave it unset. */
     Created createIssue(String apiKey, String teamId, String title, String description, Integer priority)
             throws IOException;
+
+    /**
+     * Creates an issue in a project and/or for an assignee (SMA-234); null leaves either unset. Clients that only
+     * support the plain form refuse anything else.
+     */
+    default Created createIssue(String apiKey, String teamId, String title, String description, Integer priority,
+            String projectId, String assigneeId) throws IOException {
+        if (projectId != null || assigneeId != null) {
+            throw new UnsupportedOperationException("project and assignee are not supported by this client");
+        }
+        return createIssue(apiKey, teamId, title, description, priority);
+    }
+
+    /** Issues matching the filter, most recently updated first, at most {@code limit}. */
+    default List<IssueInfo> listIssues(String apiKey, IssueFilter filter, int limit) throws IOException {
+        throw new UnsupportedOperationException("listing issues is not supported by this client");
+    }
 
     /** The issue with this identifier (e.g. ENG-12), or empty when there is none the key can see. */
     java.util.Optional<IssueInfo> issue(String apiKey, String identifier) throws IOException;

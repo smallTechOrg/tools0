@@ -174,12 +174,24 @@ public class HttpLinearClient implements LinearClient {
     @Override
     public Created createIssue(String apiKey, String teamId, String title, String description, Integer priority)
             throws IOException {
+        return createIssue(apiKey, teamId, title, description, priority, null, null);
+    }
+
+    @Override
+    public Created createIssue(String apiKey, String teamId, String title, String description, Integer priority,
+            String projectId, String assigneeId) throws IOException {
         Map<String, Object> input = new LinkedHashMap<>();
         input.put("teamId", teamId);
         input.put("title", title);
         input.put("description", description);
         if (priority != null) {
             input.put("priority", priority);
+        }
+        if (projectId != null) {
+            input.put("projectId", projectId);
+        }
+        if (assigneeId != null) {
+            input.put("assigneeId", assigneeId);
         }
         JsonObject data = query(apiKey, "mutation($input: IssueCreateInput!) { issueCreate(input: $input) "
                 + "{ success issue { identifier url } } }", Map.of("input", input));
@@ -191,8 +203,47 @@ public class HttpLinearClient implements LinearClient {
         return new Created(text(issue, "identifier"), text(issue, "url"));
     }
 
-    private static final String ISSUE_INFO = "id identifier title url updatedAt dueDate state { name type } "
-            + "assignee { email } team { id }";
+    private static final String ISSUE_INFO = "id identifier title url updatedAt dueDate priority state { name type } "
+            + "assignee { email } team { id } project { name }";
+
+    @Override
+    public List<IssueInfo> listIssues(String apiKey, IssueFilter f, int limit) throws IOException {
+        List<String> parts = new ArrayList<>();
+        Map<String, Object> variables = new LinkedHashMap<>();
+        StringBuilder params = new StringBuilder("$first: Int!");
+        variables.put("first", Math.max(1, Math.min(LIST_PAGE, limit)));
+        if (f.teamId() != null) {
+            parts.add("team: { id: { eq: $team } }");
+            params.append(", $team: ID");
+            variables.put("team", f.teamId());
+        }
+        if (f.projectId() != null) {
+            parts.add("project: { id: { eq: $project } }");
+            params.append(", $project: ID");
+            variables.put("project", f.projectId());
+        }
+        if (f.assigneeEmail() != null) {
+            parts.add("assignee: { email: { eqIgnoreCase: $email } }");
+            params.append(", $email: String");
+            variables.put("email", f.assigneeEmail());
+        }
+        if (f.open() != null) {
+            parts.add(f.open() ? "state: { type: { nin: [\"completed\", \"canceled\"] } }"
+                    : "state: { type: { in: [\"completed\", \"canceled\"] } }");
+        }
+        if (f.updatedSince() != null) {
+            parts.add("updatedAt: { gte: $since }");
+            params.append(", $since: DateTimeOrDuration");
+            variables.put("since", f.updatedSince().toString());
+        }
+        JsonObject data = query(apiKey, "query(" + params + ") { issues(first: $first, orderBy: updatedAt, filter: { "
+                + String.join(", ", parts) + " }) { nodes { " + ISSUE_INFO + " } } }", variables);
+        List<IssueInfo> out = new ArrayList<>();
+        for (JsonObject n : nodes(obj(data, "issues"))) {
+            out.add(issueInfo(n));
+        }
+        return out;
+    }
 
     @Override
     public java.util.Optional<IssueInfo> issue(String apiKey, String identifier) throws IOException {
@@ -263,6 +314,9 @@ public class HttpLinearClient implements LinearClient {
         if (change.dueDate() != null) {
             input.put("dueDate", change.dueDate());
         }
+        if (change.projectId() != null) {
+            input.put("projectId", change.projectId());
+        }
         JsonObject data = query(apiKey, "mutation($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, "
                 + "input: $input) { success issue { " + ISSUE_INFO + " } } }", Map.of("id", issueId, "input", input));
         JsonObject updated = obj(data, "issueUpdate");
@@ -288,7 +342,8 @@ public class HttpLinearClient implements LinearClient {
     private static IssueInfo issueInfo(JsonObject n) {
         return new IssueInfo(text(n, "id"), text(n, "identifier"), text(n, "title"), text(n, "url"),
                 text(obj(n, "state"), "name"), text(obj(n, "state"), "type"), text(obj(n, "assignee"), "email"),
-                instant(n, "updatedAt"), text(n, "dueDate"), text(obj(n, "team"), "id"));
+                instant(n, "updatedAt"), text(n, "dueDate"), text(obj(n, "team"), "id"), text(obj(n, "project"), "name"),
+                n.has("priority") && n.get("priority").isJsonPrimitive() ? n.get("priority").getAsInt() : null);
     }
 
     // ---- GraphQL plumbing ------------------------------------------------------------------

@@ -357,6 +357,49 @@ class HttpLinearClientTest {
         assertThat(requests).hasSize(2);
     }
 
+    // ---- SMA-234: list issues, projects and assignees on create ----
+
+    @Test
+    void listsIssuesWithOnlyTheFiltersGiven() throws IOException {
+        String node = ISSUE_NODE.replace("\"team\": {\"id\": \"team-eng\"}}",
+                "\"team\": {\"id\": \"team-eng\"}, \"project\": {\"name\": \"Zer0\"}, \"priority\": 2}");
+        script.add(Resp.ok("{\"data\": {\"issues\": {\"nodes\": [" + node + "]}}}"));
+        script.add(Resp.ok("{\"data\": {\"issues\": {\"nodes\": []}}}"));
+
+        List<LinearClient.IssueInfo> found = client.listIssues(KEY, new LinearClient.IssueFilter(null, "p-1",
+                "priya@example.com", true, Instant.parse("2026-12-01T00:00:00Z")), 25);
+
+        assertThat(found).singleElement().satisfies(i -> {
+            assertThat(i.projectName()).isEqualTo("Zer0");
+            assertThat(i.priority()).isEqualTo(2);
+        });
+        String query = requests.get(0).body().get("query").getAsString();
+        assertThat(query).startsWith("query($first: Int!, $project: ID, $email: String, $since: DateTimeOrDuration)")
+                .contains("orderBy: updatedAt", "project: { id: { eq: $project } }",
+                        "assignee: { email: { eqIgnoreCase: $email } }",
+                        "state: { type: { nin: [\"completed\", \"canceled\"] } }", "updatedAt: { gte: $since }")
+                .doesNotContain("$team");
+        assertThat(variables(0)).isEqualTo(GSON.fromJson("""
+                {"first": 25, "project": "p-1", "email": "priya@example.com", "since": "2026-12-01T00:00:00Z"}
+                """, JsonObject.class));
+
+        client.listIssues(KEY, new LinearClient.IssueFilter("team-eng", null, null, null, null), 500);
+        assertThat(requests.get(1).body().get("query").getAsString()).doesNotContain("state:", "$email");
+        assertThat(variables(1)).isEqualTo(GSON.fromJson("{\"first\": 100, \"team\": \"team-eng\"}",
+                JsonObject.class));
+    }
+
+    @Test
+    void createsAnIssueInAProjectForAnAssignee() throws IOException {
+        script.add(Resp.ok("{\"data\": {\"issueCreate\": {\"success\": true, \"issue\": {\"identifier\": "
+                + "\"ENG-5\", \"url\": \"https://linear.app/x\"}}}}"));
+
+        client.createIssue(KEY, "team-eng", "T", null, null, "p-1", "u-1");
+
+        assertThat(variables(0).getAsJsonObject("input").get("projectId").getAsString()).isEqualTo("p-1");
+        assertThat(variables(0).getAsJsonObject("input").get("assigneeId").getAsString()).isEqualTo("u-1");
+    }
+
     @Test
     void updatesOnlyTheFieldsGivenAndAddsLabelsWithoutReplacingThem() throws IOException {
         script.add(Resp.ok("{\"data\": {\"issueUpdate\": {\"success\": true, \"issue\": " + ISSUE_NODE + "}}}"));

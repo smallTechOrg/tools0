@@ -187,11 +187,11 @@ public class DocsTools {
                 case "read_document" -> read(tenantId, args);
                 case "record_feedback" -> feedback(tenantId, args);
                 case "submit_correction" -> correction(tenantId, args);
-                default -> ToolActions.NAMES.contains(name) ? actions.call(tenantId, name, args)
+                default -> ToolActions.NAMES.contains(name) ? actions.call(tenantId, name, args, who)
                         : DriveActions.NAMES.contains(name) ? driveActions.call(tenantId, name, args, who)
                         : GmailActions.NAMES.contains(name) ? gmailActions.call(tenantId, name, args, who)
                         : GoogleFileTools.NAMES.contains(name) ? googleFiles.call(tenantId, name, args, who)
-                        : TrackerTools.NAMES.contains(name) ? trackers.call(tenantId, name, args)
+                        : TrackerTools.NAMES.contains(name) ? trackers.call(tenantId, name, args, who)
                         : GitHubTools.NAMES.contains(name) ? github.call(tenantId, name, args, who)
                         : Outcome.fail("Unknown tool: " + name);
             };
