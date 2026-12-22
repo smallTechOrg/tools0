@@ -118,10 +118,10 @@ Linear issues, projects and documents and Trello boards and cards are shared kno
 the same index as Drive. tools0 can also create one new Linear issue or Trello card from a
 Slack thread, only after the asker confirms. It never edits or deletes anything in either tool.
 
-- **Connect.** On the Sources page the admin pastes a Linear personal API key (`lin_api_…`)
-  or a Trello API key and token. tools0 tests them with one call and stores them only if the
-  tool accepts them, AES-256-GCM encrypted per tenant (`TOOLS0_ENCRYPTION_KEY`) in
-  `source_credential.encrypted_secret`. They are never logged or shown again; the page shows
+- **Connect.** On the Sources page the admin pastes a Linear personal API key (`lin_api_…`);
+  Trello is not connected here (it comes from Zer0, see below). tools0 tests the key with one call and stores it only if
+  Linear accepts it, AES-256-GCM encrypted per tenant (`TOOLS0_ENCRYPTION_KEY`) in
+  `source_credential.encrypted_secret`. It is never logged or shown again; the page shows
   that a key is set and the workspace or account name the test call returned. No new
   environment variable is needed.
 - **Choose.** Teams (Linear) or boards (Trello) are ticked from a list fetched with the
@@ -142,9 +142,8 @@ Slack thread, only after the asker confirms. It never edits or deletes anything 
   continues with the description, checklists (✓ / ☐) and comments. Owner is the assignee
   (else creator or lead) or the first card member; modified time is `updatedAt` or
   `dateLastActivity`. Unchanged items are not rewritten.
-- **Failures.** A rejected key or token fails the run with "Linear rejected the API key.
-  Reconnect Linear on the Sources page." or "Trello rejected the key or token. Reconnect
-  Trello on the Sources page." and deletes nothing. Rate limits are waited out a bounded
+- **Failures.** A rejected key fails the run with "Linear rejected the API key.
+  Reconnect Linear on the Sources page." (Trello's wording is below) and deletes nothing. Rate limits are waited out a bounded
   number of times, then the run fails and deletes nothing. A board that cannot be read fails
   the run naming the board. One item that cannot be rendered is counted as failed and keeps its
   stored copy.
@@ -159,6 +158,16 @@ Slack thread, only after the asker confirms. It never edits or deletes anything 
   expired; a double click creates exactly one item; success replaces the draft with a link,
   failure shows a plain apology and records the error on the row. Creation is the only write
   tools0 makes to Linear and Trello (`issueCreate`, `POST /cards`), here and over MCP (spec/mcp.md).
+- **Trello from Zer0 (SMA-219, replaces the Trello parts above).** Trello is no longer connected with a pasted key
+  and token. tools0 borrows Trello's key and a token from Zer0 per call (spec/mcp.md): MCP tools with the person's
+  identity, the sync and the Sources page with the Zer0 tenant as subject (`trello:read`). The Sources page's Trello
+  section says "Trello comes from Zer0", shows the Trello account Zer0 reports or Zer0's refusal, and keeps the
+  board choice, Check access and Sync now; it has no key form and no Disconnect. A Trello 401 fails the run with
+  "Trello refused Zer0's connection. Ask a Zer0 admin to reconnect Trello in Zer0."; a Zer0 refusal with "Zer0 did
+  not lend Trello to tools0: <Zer0's sentence>"; both delete nothing. Status: OFF "from Zer0, no boards chosen yet —
+  choose them on the Sources page", UP "from Zer0, waiting for first sync", then as above. The Slack bot no longer
+  drafts Trello cards (a write needs the person's Zer0 identity): it says to ask Zer0. A key and token stored by an
+  earlier tools0 are deleted by migration V13; Zer0, not tools0, decides who may write (`trello:write`).
 
 ## C8. Grain and Slack history (Phase 4)
 

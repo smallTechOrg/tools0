@@ -254,8 +254,8 @@ class HttpTrelloClientTest {
     void anUnauthorisedReplyIsTheReconnectMessageWithoutTheSecrets() {
         route("GET /1/members/me", new Resp(401, "invalid token", Map.of()));
 
-        assertThatThrownBy(() -> client.me(KEY, TOKEN)).isInstanceOf(SourceAccessException.class)
-                .hasMessage("Trello rejected the key or token. Reconnect Trello on the Sources page.");
+        assertThatThrownBy(() -> client.me(KEY, TOKEN)).isInstanceOf(TrelloClient.Rejected.class)
+                .hasMessage("Trello refused Zer0's connection. Ask a Zer0 admin to reconnect Trello in Zer0.");
     }
 
     @Test

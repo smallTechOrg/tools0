@@ -12,8 +12,8 @@ against the source document before it is shown.
 **Status:** all phases are built (0 scaffold, 1 Drive answers, 2 feedback and corrections, 3 Linear and Trello,
 4 Grain, Slack history and audience-aware access, 5 Gmail, 6 repeat-question answers, stale flags and Insights,
 7 multi-company onboarding). It answers from Google Drive, Linear, Trello, Grain, Figma, Slack history and Gmail
-(each mailbox private to its owner), can file a Linear issue or Trello card when asked (after the
-asker confirms), answers repeat questions in channels you opt in, flags answers that lean on old
+(each mailbox private to its owner), can file a Linear issue when asked (after the
+asker confirms; Trello cards go through Zer0, which lends tools0 Trello per call), answers repeat questions in channels you opt in, flags answers that lean on old
 documents, and reports what people ask (Insights, weekly digest). See [spec/roadmap.md](spec/roadmap.md).
 The tests use fakes for every network edge, so these need real credentials to verify: Slack (events, scopes,
 `conversations.info` replies, Add to Slack), Anthropic, Google Drive and Gmail
@@ -29,7 +29,7 @@ against a local fake Figma server). The live checks under `src/test/java/com/too
 - A Slack workspace where you can create an app
 - A Google account that can open the Drive folders you want indexed, and a Google Cloud
   project where you can create an OAuth client
-- Optional: a Linear workspace and a Trello account (see steps 4 and 5)
+- Optional: a Linear workspace (step 4), and Trello connected in Zer0 (step 5)
 
 ## Setup
 
@@ -147,20 +147,28 @@ due date, project, cycle, description and the first 50 comments), the projects o
 and the Linear documents attached to those projects. **Disconnect** deletes the stored key and
 removes Linear items from answers.
 
-### 5. Trello (optional)
+### 5. Trello (optional, borrowed from Zer0, SMA-219)
 
-1. Open <https://trello.com/power-ups/admin>, choose **New** to make a Power-Up (any name),
-   then open its **API key** page and copy the **API key**.
-2. On that page choose to generate a **Token**, allow it, and copy it. It needs read **and
-   write** access: tools0 adds a card only when someone asks and confirms, but Trello's token
-   has no create-only scope. Zer0 also uses it to look up, update (move to a list, add
-   members, set the due date, add labels) and comment on cards through the MCP tools
-   `trello_get_card`, `trello_update_card` and `trello_comment`; changes show as made by this
-   account. Trello shows members' emails only in some cases, so `members_add` finds a person
-   by the email Trello shows, else by Trello's member search on the card's board.
-3. On the Sources page, under **Trello**, paste the key and the token and click **Connect
-   Trello**. tools0 tests them with one call, stores them encrypted, and shows the account.
-4. Tick the **boards** to include and **Save**, then **Sync now**.
+tools0 keeps no Trello key or token. Zer0 holds the company's Trello connection and lends tools0 the API key and a
+token per call, the same way as GitHub below: an MCP tool trades the person's `X-Zer0-Identity` at Zer0's token
+endpoint (audience `trello`, scope `trello:read` for `trello_list_boards` and `trello_get_card`, `trello:write` for
+`trello_create_card`, `trello_update_card` and `trello_comment`); the background sync and the Sources page borrow
+with the Zer0 tenant as the subject (`trello:read` only). The Zer0 tenant is the tools0 tenant's slug, or the
+`TOOLS0_ZER0_TENANT_MAP` entry that maps to it. A loan is kept in memory only, until shortly before Zer0 says it
+expires, and is never stored or logged.
+
+1. In Zer0, connect Trello at `/admin/t/<tenant>/connections`.
+2. In Zer0, enable the agent link **tools0 → trello** with the scopes `trello:read` and `trello:write`.
+3. On tools0's Sources page, the **Trello** section says "Trello comes from Zer0" and shows the Trello account
+   Zer0 is connected as, or Zer0's reason for refusing. Tick the **boards** to include and **Save**, then
+   **Sync now**. There is nothing to paste and no Disconnect here: to stop indexing, untick every board.
+
+If Trello stops accepting Zer0's connection, tools and syncs answer "Trello refused Zer0's connection. Ask a Zer0
+admin to reconnect Trello in Zer0." and nothing indexed is deleted. Updates and comments show as made by the
+account Zer0 connected. Trello shows members' emails only in some cases, so `members_add` finds a person by the
+email Trello shows, else by Trello's member search on the card's board. A Trello key and token stored by an
+earlier tools0 are deleted by migration `V13__delete_trello_credential.sql` (the Trello source and its chosen boards
+stay). Who may write to Trello (`trello:write`, Zer0's editor role) is decided by Zer0, not by tools0.
 
 Indexed: for each chosen board a document with its description and its lists with card
 counts, and one document per open card (list, labels, members, due date, description,
@@ -362,8 +370,8 @@ here." instead of its text, sources and quotes.
 
 ### Creating issues and cards
 
-tools0 reads from Linear and Trello and never edits or deletes anything there. The one thing
-it writes is a **new** issue or card, and only like this:
+tools0's Slack answers read from Linear and Trello and never edit or delete anything there. The one thing
+they write is a **new** Linear issue, and only like this:
 
 1. Someone asks in a thread, for example "@tools0 file a Linear issue for the Safari login bug,
    high priority". tools0 only drafts when it is asked in the conversation; it never files on
@@ -375,8 +383,12 @@ it writes is a **new** issue or card, and only like this:
    one) and replaces the draft with a link to it. **Cancel** drops it. A draft not confirmed
    within an hour expires.
 
-The tools to draft are offered to the model only when that tool is connected and has a team
-or board chosen. If a create fails, tools0 says so and records the error; it does not retry.
+The tools to draft are offered to the model only when Linear is connected and has a team
+chosen. If a create fails, tools0 says so and records the error; it does not retry.
+
+Trello cards are not drafted from Slack any more (SMA-219): Trello is borrowed from Zer0, and a write needs the
+person's Zer0 identity, which a Slack click does not carry. Asked for a card, tools0 says to ask Zer0; a Trello
+draft left from before fails with that message and creates nothing.
 
 ### Repeat-question answers, stale documents and Insights (Phase 6)
 
@@ -459,8 +471,9 @@ own docs, run it as a distributed Slack app:
 7. **Google Drive caveat.** All companies connect Google Drive through the one Google OAuth client you configured
    (`TOOLS0_GOOGLE_OAUTH_CLIENT_ID`). For other companies' admins to sign in with it, that client must be set up as
    an **External** app and pass Google's OAuth verification (the `drive` scope is a restricted scope). With an
-   **Internal** client only people in your own Google Workspace domain can connect Drive. Linear, Trello, Grain and
-   Figma are connected with each company's own keys and are unaffected.
+   **Internal** client only people in your own Google Workspace domain can connect Drive. Linear, Grain and
+   Figma are connected with each company's own keys, and Trello and GitHub through the company's Zer0, so they are
+   unaffected.
 8. **Isolation.** Every table carries the company's id, every query filters on it, and the database refuses a row
    that points at another company's row. An admin's session holds the one company they signed in to; no URL,
    form field or header can change it. Each company has its own Slack workspace and bot token, its own sources and
@@ -478,7 +491,7 @@ only way in: there is no other admin sign-in and no anonymous MCP tool call. Hos
 - **MCP.** tools0 verifies the `X-Zer0-Identity` header Zer0 sends with each tool call (signed
   by Zer0, keys from its JWKS). The person's Zer0 tenant must be the tenant of the MCP token (set
   `TOOLS0_ZER0_TENANT_MAP=zer0slug:tools0slug` if the slugs differ), and they need the tools0 role `viewer` (or
-  `editor` to create a Linear issue or Trello card). Refusals come back as tool errors with a plain reason; a call
+  `editor` to create a Linear issue; Trello writes are decided by Zer0 when it lends `trello:write`). Refusals come back as tool errors with a plain reason; a call
   without the header is always refused. The MCP bearer token still authenticates the calling service. Which documents an answer may use
   is still decided by the audience Zer0 sends, as before.
 - **Admin sign-in.** Set `TOOLS0_ZER0_CLIENT_ID` (normally `tools0`) and `TOOLS0_ZER0_CLIENT_SECRET` from

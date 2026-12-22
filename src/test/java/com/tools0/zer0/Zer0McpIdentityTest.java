@@ -158,12 +158,23 @@ class Zer0McpIdentityTest extends Zer0Test {
         // An editor gets past the identity check; Linear itself is not connected in this test.
         JsonObject asEditor = call(token, identity("smalltech-in", "editor"), "linear_create_issue", args);
         assertThat(text(asEditor)).contains("Linear is not connected");
-        JsonObject asAdmin = call(token, identity("smalltech-in", "admin"), "trello_create_card",
-                "{\"board\":\"b\",\"list\":\"l\",\"title\":\"t\"}");
-        assertThat(text(asAdmin)).contains("Trello is not connected");
+        // Trello is borrowed from Zer0 (SMA-219): past the identity check, Zer0's own refusal is the answer.
+        ZER0.trelloRefusal = "Trello is not connected in Zer0 for smalltech-in.";
+        JsonObject asAdmin;
+        try {
+            asAdmin = call(token, identity("smalltech-in", "admin"), "trello_create_card",
+                    "{\"board\":\"b\",\"list\":\"l\",\"title\":\"t\"}");
+        } finally {
+            ZER0.trelloRefusal = null;
+        }
+        assertThat(text(asAdmin)).isEqualTo("Trello is not connected in Zer0 for smalltech-in.");
 
         assertThat(text(call(token, identity("smalltech-in", "viewer"), "linear_list_teams", "{}")))
                 .contains("Linear is not connected");
+        // tools0 adds no role rule of its own for Trello: Zer0 decides who may borrow trello:write.
+        for (String tool : new String[] {"trello_create_card", "trello_update_card", "trello_comment"}) {
+            assertThat(McpIdentityGate.required(tool)).as(tool).isEqualTo(Zer0Tokens.Role.VIEWER);
+        }
         assertThat(McpIdentityGate.required("record_feedback")).isEqualTo(Zer0Tokens.Role.VIEWER);
         assertThat(McpIdentityGate.required("submit_correction")).isEqualTo(Zer0Tokens.Role.VIEWER);
     }

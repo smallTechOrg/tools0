@@ -5,12 +5,22 @@ import java.time.Instant;
 import java.util.List;
 
 /**
- * The network edge to Trello. Every call takes the key and token explicitly, so they can be
- * tested before they are stored. Throws {@link com.tools0.source.SourceAccessException} when
- * Trello rejects them. Its writes are {@link #createCard}, {@link #updateCard}, {@link #addMember},
+ * The network edge to Trello. Every call takes the key and token explicitly: they are borrowed from Zer0 per
+ * call (SMA-219, see {@link TrelloAccess}), never stored by tools0. Throws {@link Rejected} when Trello rejects
+ * them (HTTP 401). Its writes are {@link #createCard}, {@link #updateCard}, {@link #addMember},
  * {@link #addLabel} and {@link #comment}; everything else reads.
  */
 public interface TrelloClient {
+
+    /** Trello answered 401 to the key and token: Zer0's Trello connection needs reconnecting. */
+    final class Rejected extends com.tools0.source.SourceAccessException {
+        public static final String MESSAGE =
+                "Trello refused Zer0's connection. Ask a Zer0 admin to reconnect Trello in Zer0.";
+
+        public Rejected() {
+            super(MESSAGE);
+        }
+    }
 
     /** The member the token belongs to. */
     record Account(String fullName, String username) {}

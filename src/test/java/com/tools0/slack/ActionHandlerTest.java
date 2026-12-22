@@ -19,8 +19,6 @@ import com.tools0.source.SourceRepository;
 import com.tools0.source.drive.DriveTestSetup;
 import com.tools0.source.linear.FakeLinearClient;
 import com.tools0.source.linear.LinearConnection;
-import com.tools0.source.trello.FakeTrelloClient;
-import com.tools0.source.trello.TrelloConnection;
 import com.tools0.tenant.TenantService;
 import com.slack.api.model.block.ActionsBlock;
 import com.slack.api.model.block.SectionBlock;
@@ -46,14 +44,12 @@ class ActionHandlerTest {
     private final JdbcClient jdbc = TestDatabase.jdbc();
     private final FakeMessenger slack = new FakeMessenger();
     private final FakeLinearClient linearApi = new FakeLinearClient();
-    private final FakeTrelloClient trelloApi = new FakeTrelloClient();
     private long tenantId;
     private PendingActionRepository pending;
     private ActionHandler handler;
     private Conversation conversation;
     private TenantService tenants;
     private LinearConnection linear;
-    private TrelloConnection trello;
 
     @BeforeEach
     void setUp() {
@@ -68,16 +64,14 @@ class ActionHandlerTest {
         SourceCredentialRepository credentials = new SourceCredentialRepository(jdbc);
         DocumentStore store = new DocumentStore(jdbc);
         linear = new LinearConnection(cipher, sources, credentials, store);
-        trello = new TrelloConnection(cipher, sources, credentials, store);
         linear.connect(tenantId, "Acme", FakeLinearClient.GOOD_KEY);
-        trello.connect(tenantId, "Asha", FakeTrelloClient.GOOD_KEY, FakeTrelloClient.GOOD_TOKEN);
         pending = new PendingActionRepository(jdbc);
         handler = handler(Clock.systemUTC());
         conversation = TestData.conversation(jdbc, tenantId, CHANNEL, "100.1", false);
     }
 
     private ActionHandler handler(Clock clock) {
-        return new ActionHandler(tenants, new ActionService(pending, linear, linearApi, trello, trelloApi, clock), slack);
+        return new ActionHandler(tenants, new ActionService(pending, linear, linearApi, clock), slack);
     }
 
     private PendingAction issueDraft(String requester) {
@@ -127,14 +121,13 @@ class ActionHandlerTest {
     }
 
     @Test
-    void createMakesATrelloCardAndLinksIt() throws Exception {
+    void createOnAnOldTrelloDraftSaysTrelloCardsNowGoThroughZer0() throws Exception {
         PendingAction draft = cardDraft("U1");
 
         click(draft, "U1", "draft_create");
 
-        assertThat(trelloApi.creates).hasSize(1);
-        assertThat(slack.lastUpdate().text()).contains("Created in Trello")
-                .contains("<https://trello.com/c/NewCard|Book venue>");
+        assertThat(slack.lastUpdate().text()).contains("couldn't create that in Trello", "Nothing was created",
+                "ask Zer0 to add the card");
     }
 
     @Test

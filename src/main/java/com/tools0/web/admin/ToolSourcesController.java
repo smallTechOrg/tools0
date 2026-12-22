@@ -11,10 +11,11 @@ import com.tools0.source.linear.LinearClient;
 import com.tools0.source.linear.LinearConnection;
 import com.tools0.source.linear.LinearConnector;
 import com.tools0.source.linear.LinearTeam;
+import com.tools0.source.trello.TrelloAccess;
 import com.tools0.source.trello.TrelloBoard;
-import com.tools0.source.trello.TrelloClient;
 import com.tools0.source.trello.TrelloConnection;
 import com.tools0.source.trello.TrelloConnector;
+import com.tools0.source.trello.TrelloSession;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
@@ -29,9 +30,10 @@ import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 import org.springframework.web.servlet.view.RedirectView;
 
 /**
- * The form posts of the Linear and Trello sections of the Sources page: connect (testing the
+ * The form posts of the Linear, Trello and Grain sections of the Sources page: connect (testing the
  * key first), choose teams or boards, check access, sync now, disconnect. Keys and tokens are
  * only ever read from the form, tested, encrypted and stored; they are never shown again or logged.
+ * Trello has no connect or disconnect: it comes from Zer0 (SMA-219), so only boards, check and sync remain.
  */
 @Controller
 public class ToolSourcesController {
@@ -48,7 +50,7 @@ public class ToolSourcesController {
     private final LinearClient linearClient;
     private final LinearConnector linearConnector;
     private final TrelloConnection trello;
-    private final TrelloClient trelloClient;
+    private final TrelloAccess trelloAccess;
     private final TrelloConnector trelloConnector;
     private final GrainConnection grain;
     private final GrainClient grainClient;
@@ -59,14 +61,14 @@ public class ToolSourcesController {
 
     public ToolSourcesController(LinearConnection linear, LinearClient linearClient,
                                  LinearConnector linearConnector, TrelloConnection trello,
-                                 TrelloClient trelloClient, TrelloConnector trelloConnector,
+                                 TrelloAccess trelloAccess, TrelloConnector trelloConnector,
                                  GrainConnection grain, GrainClient grainClient, GrainConnector grainConnector,
                                  SyncService syncService, ToolPanels panels, SyncNow syncNow) {
         this.linear = linear;
         this.linearClient = linearClient;
         this.linearConnector = linearConnector;
         this.trello = trello;
-        this.trelloClient = trelloClient;
+        this.trelloAccess = trelloAccess;
         this.trelloConnector = trelloConnector;
         this.grain = grain;
         this.grainClient = grainClient;
@@ -178,48 +180,12 @@ public class ToolSourcesController {
     }
 
     // ---- Trello ---------------------------------------------------------------------------
-
-    @PostMapping(TRELLO + "/connect")
-    public RedirectView connectTrello(AdminPrincipal admin, @RequestParam(name = "apiKey", required = false) String apiKey,
-                                      @RequestParam(name = "token", required = false) String token,
-                                      RedirectAttributes flash) {
-        if (!trello.canStoreSecrets()) {
-            return failed(flash, "Trello needs TOOLS0_ENCRYPTION_KEY to be set first. See the README.", "trello");
-        }
-        String key = clean(apiKey);
-        String secret = clean(token);
-        if (key.isEmpty() || secret.isEmpty() || key.length() > MAX_SECRET_CHARS || secret.length() > MAX_SECRET_CHARS) {
-            return failed(flash, "Paste both the Trello API key and the token.", "trello");
-        }
-        TrelloClient.Account account;
-        try {
-            account = trelloClient.me(key, secret);
-        } catch (SourceAccessException e) {
-            return failed(flash, "Trello did not accept that key and token. Check them and try again. "
-                    + "Nothing was saved.", "trello");
-        } catch (IOException | RuntimeException e) {
-            log.warn("Trello could not be reached to test a key: {}", e.getClass().getSimpleName());
-            return failed(flash, "Could not reach Trello to test the key. Try again in a moment. Nothing was saved.",
-                    "trello");
-        }
-        long tenantId = admin.tenantId();
-        String name = firstNonBlank(account.fullName(), account.username(), "a Trello account");
-        if (account.username() != null && !account.username().isBlank() && !name.equals(account.username())) {
-            name = name + " (@" + account.username() + ")";
-        }
-        trello.connect(tenantId, name, key, secret);
-        panels.forget(tenantId);
-        flash.addFlashAttribute("notice", "Connected as " + name + ". Now choose the boards to index.");
-        return to("trello");
-    }
+    // Trello comes from Zer0 (SMA-219): there is no key or token to connect or disconnect here, only the boards.
 
     @PostMapping(TRELLO + "/boards")
     public RedirectView saveBoards(AdminPrincipal admin, @RequestParam(name = "choice", required = false) List<String> choice,
                                    RedirectAttributes flash) {
         long tenantId = admin.tenantId();
-        if (trello.credential(tenantId).isEmpty()) {
-            return failed(flash, "Connect Trello first.", "trello");
-        }
         List<TrelloBoard> chosen = new ArrayList<>();
         try {
             Set<String> wanted = choice == null ? Set.of() : Set.copyOf(choice);
@@ -228,6 +194,8 @@ public class ToolSourcesController {
                     chosen.add(board);
                 }
             }
+        } catch (SourceAccessException e) {
+            return failed(flash, e.getMessage() + " Nothing was saved.", "trello");
         } catch (IOException | RuntimeException e) {
             return failed(flash, "Could not ask Trello for its boards, so nothing was saved. Try again.", "trello");
         }
@@ -243,15 +211,14 @@ public class ToolSourcesController {
     public RedirectView checkTrello(AdminPrincipal admin, RedirectAttributes flash) {
         long tenantId = admin.tenantId();
         List<TrelloBoard> boards = trello.boards(tenantId);
-        if (trello.credential(tenantId).isEmpty() || boards.isEmpty()) {
-            return failed(flash, "Connect Trello and choose a board first.", "trello");
+        if (boards.isEmpty()) {
+            return failed(flash, "Choose a Trello board first.", "trello");
         }
         try {
-            TrelloConnection.Credentials credentials = trello.credentials(tenantId);
+            TrelloSession session = trelloAccess.forTenant(tenantId);
             List<String> lines = new ArrayList<>();
             for (TrelloBoard board : boards) {
-                lines.add(board.name() + ": " + describeCount(
-                        trelloClient.countCards(credentials.key(), credentials.token(), board.id(), CHECK_CAP), "card"));
+                lines.add(board.name() + ": " + describeCount(session.countCards(board.id(), CHECK_CAP), "card"));
             }
             flash.addFlashAttribute("notice", "tools0 can read " + String.join("; ", lines) + ".");
         } catch (SourceAccessException e) {
@@ -265,23 +232,10 @@ public class ToolSourcesController {
 
     @PostMapping(TRELLO + "/sync")
     public RedirectView syncTrello(AdminPrincipal admin, RedirectAttributes flash) {
-        if (trello.credential(admin.tenantId()).isEmpty()) {
-            return failed(flash, "Connect Trello first.", "trello");
+        if (trello.source(admin.tenantId()).isEmpty()) {
+            return failed(flash, "Choose the Trello boards to index first.", "trello");
         }
         syncNow.request(admin.tenantId(), trelloConnector).flash(flash, "A Trello sync is already running.");
-        return to("trello");
-    }
-
-    @PostMapping(TRELLO + "/disconnect")
-    public RedirectView disconnectTrello(AdminPrincipal admin, RedirectAttributes flash) {
-        long tenantId = admin.tenantId();
-        Optional<Source> source = trello.source(tenantId);
-        if (source.isPresent() && syncService.isRunning(admin.tenantId(), source.get().id())) {
-            return failed(flash, "A sync is running. Disconnect when it has finished.", "trello");
-        }
-        trello.disconnect(tenantId);
-        panels.forget(tenantId);
-        flash.addFlashAttribute("notice", "Trello disconnected. Its cards no longer appear in answers.");
         return to("trello");
     }
 

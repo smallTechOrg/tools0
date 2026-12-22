@@ -23,7 +23,6 @@ import com.tools0.source.SourceRepository;
 import com.tools0.source.drive.DriveTestSetup;
 import com.tools0.source.linear.LinearConnection;
 import com.tools0.source.linear.LinearTeam;
-import com.tools0.source.trello.FakeTrelloClient;
 import com.tools0.source.trello.TrelloBoard;
 import com.tools0.source.trello.TrelloConnection;
 import java.math.BigDecimal;
@@ -37,7 +36,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
-/** The tools that draft a Linear issue or Trello card: when they exist, what they validate, what they store. */
+/**
+ * The tools that draft a Linear issue: when they exist, what they validate, what they store. Trello cards are no
+ * longer drafted from Slack (SMA-219): Trello comes from Zer0 and a write needs the person's Zer0 identity.
+ */
 class DraftToolsTest extends IntegrationTest {
 
     private static final LinearTeam ENG = new LinearTeam("team-eng", "ENG", "Engineering");
@@ -54,7 +56,6 @@ class DraftToolsTest extends IntegrationTest {
     @Autowired
     PendingActionRepository pending;
 
-    FakeTrelloClient trelloApi;
     LinearConnection linear;
     TrelloConnection trello;
     DraftTools tools;
@@ -64,18 +65,15 @@ class DraftToolsTest extends IntegrationTest {
     @BeforeEach
     void setUp() {
         TokenCipher cipher = new TokenCipher(DriveTestSetup.ENCRYPTION_KEY);
-        trelloApi = new FakeTrelloClient();
-        trelloApi.content.put("b1", FakeTrelloClient.board("b1", "Roadmap", Instant.parse("2026-03-01T00:00:00Z"), List.of()));
         linear = new LinearConnection(cipher, sources, credentials, store);
-        trello = new TrelloConnection(cipher, sources, credentials, store);
-        tools = new DraftTools(linear, trello, trelloApi, pending);
+        trello = new TrelloConnection(sources);
+        tools = new DraftTools(linear, pending);
         conversation = TestData.conversation(jdbc, tenant.id(), "C1", "100.1", false);
     }
 
     private void connectBoth() {
         linear.connect(tenant.id(), "Acme", "lin_api_x");
         linear.setTeams(tenant.id(), List.of(ENG));
-        trello.connect(tenant.id(), "Asha", "k", "t");
         trello.setBoards(tenant.id(), List.of(new TrelloBoard("b1", "Roadmap")));
     }
 
@@ -101,7 +99,6 @@ class DraftToolsTest extends IntegrationTest {
     @Test
     void aConnectedToolWithNothingChosenOffersNothing() {
         linear.connect(tenant.id(), "Acme", "lin_api_x");
-        trello.connect(tenant.id(), "Asha", "k", "t");
 
         assertThat(tools.specs(tenant.id())).isEmpty();
     }
@@ -112,14 +109,11 @@ class DraftToolsTest extends IntegrationTest {
         linear.setTeams(tenant.id(), List.of(ENG));
         assertThat(names()).containsExactly("list_linear_teams", "create_linear_issue");
 
-        trello.connect(tenant.id(), "Asha", "k", "t");
+        // Trello boards chosen for indexing add no draft tool: Trello cards now go through Zer0.
         trello.setBoards(tenant.id(), List.of(new TrelloBoard("b1", "Roadmap")));
-        assertThat(names()).containsExactly("list_linear_teams", "create_linear_issue",
-                "list_trello_boards_and_lists", "create_trello_card");
+        assertThat(names()).containsExactly("list_linear_teams", "create_linear_issue");
 
         linear.disconnect(tenant.id());
-        assertThat(names()).containsExactly("list_trello_boards_and_lists", "create_trello_card");
-        trello.disconnect(tenant.id());
         assertThat(names()).isEmpty();
     }
 
@@ -150,8 +144,6 @@ class DraftToolsTest extends IntegrationTest {
         @SuppressWarnings("unchecked")
         Map<String, Object> priority = (Map<String, Object>) issue.properties().get("priority");
         assertThat(priority.get("enum")).isEqualTo(List.of("urgent", "high", "medium", "low", "none"));
-        ToolSpec card = tools.specs(tenant.id()).stream().filter(s -> s.name().equals("create_trello_card")).findFirst().orElseThrow();
-        assertThat(card.properties()).containsOnlyKeys("board", "list", "title", "description");
     }
 
     @Test
@@ -271,52 +263,23 @@ class DraftToolsTest extends IntegrationTest {
                 .contains("urgent, high, medium, low, none");
     }
 
-    // ---- Trello drafts ---------------------------------------------------------------------
+    // ---- Trello: through Zer0 now ----------------------------------------------------------
 
     @Test
-    void draftingACardResolvesBoardAndListByNameAndWritesNothingToTrello() {
+    void aStrayTrelloDraftCallSaysTrelloCardsNowGoThroughZer0AndStoresNothing() {
         connectBoth();
         List<PendingAction> drafts = new ArrayList<>();
 
-        KnowledgeTools.Output out = run("create_trello_card", drafts, "board", "roadmap", "list", "DOING",
+        KnowledgeTools.Output card = run("create_trello_card", drafts, "board", "Roadmap", "list", "Doing",
                 "title", "Book venue", "description", "For the offsite");
+        KnowledgeTools.Output boards = run("list_trello_boards_and_lists", drafts);
 
-        assertThat(out.isError()).isFalse();
-        assertThat(out.content()).contains("NOTHING HAS BEEN CREATED").contains("Roadmap / Doing");
-        PendingAction draft = pending.find(tenant.id(), drafts.get(0).id()).orElseThrow();
-        assertThat(draft.kind()).isEqualTo(Kind.TRELLO_CARD);
-        assertThat(draft.status()).isEqualTo(Status.PENDING);
-        assertThat(draft.params()).containsEntry("boardId", "b1").containsEntry("boardName", "Roadmap")
-                .containsEntry("listId", "l-doing").containsEntry("listName", "Doing")
-                .containsEntry("title", "Book venue").containsEntry("description", "For the offsite");
-        assertThat(draft.target()).isEqualTo("Trello, board Roadmap, list Doing");
-        assertThat(trelloApi.creates).isEmpty();
-    }
-
-    @Test
-    void anUnknownBoardOrListIsAnErrorThatNamesTheValidChoices() {
-        connectBoth();
-        List<PendingAction> drafts = new ArrayList<>();
-
-        KnowledgeTools.Output noBoard = run("create_trello_card", drafts, "board", "Hiring", "list", "Doing", "title", "T",
-                "description", "D");
-        KnowledgeTools.Output noList = run("create_trello_card", drafts, "board", "Roadmap", "list", "Done", "title", "T",
-                "description", "D");
-
-        assertThat(noBoard.isError()).isTrue();
-        assertThat(noBoard.content()).contains("no connected Trello board called \"Hiring\"").contains("Roadmap");
-        assertThat(noList.isError()).isTrue();
-        assertThat(noList.content()).contains("no list called \"Done\"").contains("To do, Doing");
+        assertThat(card.isError()).isTrue();
+        assertThat(card.content()).contains("Trello cards are now created through Zer0", "Ask Zer0 to add the card");
+        assertThat(boards.isError()).isTrue();
+        assertThat(boards.content()).contains("through Zer0");
+        assertThat(drafts).isEmpty();
         assertThat(rows()).isZero();
-    }
-
-    @Test
-    void listingBoardsShowsTheirLists() {
-        connectBoth();
-
-        KnowledgeTools.Output out = run("list_trello_boards_and_lists", new ArrayList<>());
-
-        assertThat(out.content()).contains("board: Roadmap").contains("list: To do").contains("list: Doing");
     }
 
     // ---- inside the agent loop -------------------------------------------------------------
@@ -348,8 +311,9 @@ class DraftToolsTest extends IntegrationTest {
         assertThat(result.answer()).doesNotContain("could not verify");
         assertThat(llm.resultFor(create).content()).contains("NOTHING HAS BEEN CREATED");
         assertThat(llm.resultFor(create).isError()).isFalse();
-        assertThat(llm.tools.stream().map(ToolSpec::name)).contains("create_linear_issue", "create_trello_card",
-                "list_linear_teams", "list_trello_boards_and_lists", "search_knowledge", "submit_answer");
+        assertThat(llm.tools.stream().map(ToolSpec::name)).contains("create_linear_issue",
+                "list_linear_teams", "search_knowledge", "submit_answer")
+                .doesNotContain("create_trello_card", "list_trello_boards_and_lists");
         assertThat(llm.systemPrompt).isEqualTo(SystemPrompt.TEXT);
         assertThat(rows()).isEqualTo(1);
     }

@@ -4,9 +4,9 @@ import java.time.Instant;
 
 /**
  * The stored secret of one source. Google keeps its refresh token in {@code encryptedRefreshToken};
- * Linear and Trello keep an encrypted JSON secret in {@code encryptedSecret}. Both are encrypted,
+ * Linear, Grain, Gmail and Figma keep an encrypted JSON secret in {@code encryptedSecret}. Both are encrypted,
  * see TokenCipher. {@code accountEmail} is the name shown for the connected account: an email for
- * Google, the workspace or account name for Linear and Trello.
+ * Google, the workspace or account name for the others. Trello has none: it is borrowed from Zer0 (SMA-219).
  */
 public record SourceCredential(
         long tenantId,

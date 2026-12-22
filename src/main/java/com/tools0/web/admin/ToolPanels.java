@@ -1,6 +1,7 @@
 package com.tools0.web.admin;
 
 import com.tools0.knowledge.DocumentStore;
+import com.tools0.source.Source;
 import com.tools0.source.SourceAccessException;
 import com.tools0.source.SourceCredential;
 import com.tools0.source.SyncRun;
@@ -11,9 +12,10 @@ import com.tools0.source.grain.GrainConnector;
 import com.tools0.source.linear.LinearClient;
 import com.tools0.source.linear.LinearConnection;
 import com.tools0.source.linear.LinearTeam;
+import com.tools0.source.trello.TrelloAccess;
 import com.tools0.source.trello.TrelloBoard;
-import com.tools0.source.trello.TrelloClient;
 import com.tools0.source.trello.TrelloConnection;
+import com.tools0.source.trello.TrelloSession;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
@@ -32,7 +34,8 @@ import org.springframework.ui.Model;
 /**
  * What the Sources page shows for Linear and Trello: connection state, the teams or boards to
  * choose from (asked of the tool, then remembered briefly because the page reloads itself during
- * a sync), the sync log, and how many documents each source kind has.
+ * a sync), the sync log, and how many documents each source kind has. Trello comes from Zer0
+ * (SMA-219): its section shows the Trello account Zer0 lends, or Zer0's refusal.
  */
 @Component
 public class ToolPanels {
@@ -45,8 +48,9 @@ public class ToolPanels {
     public record Choice(String id, String label, boolean checked) {}
 
     /**
-     * One tool's section. {@code state} is setup (cannot store a secret yet), disconnected or
-     * connected. {@code choices} is null when the tool could not be asked; see {@code listError}.
+     * One tool's section. {@code state} is setup (cannot store a secret yet), disconnected, connected, or zer0
+     * (Trello: borrowed from Zer0; {@code account} is what Zer0 reports, {@code listError} Zer0's refusal).
+     * {@code choices} is null when the tool could not be asked; see {@code listError}.
      */
     public record Panel(String id, String title, String state, String account, boolean confirmDisconnect,
                         boolean syncRunning, long documents, List<Choice> choices, String listError,
@@ -67,7 +71,7 @@ public class ToolPanels {
     private final LinearConnection linear;
     private final LinearClient linearClient;
     private final TrelloConnection trello;
-    private final TrelloClient trelloClient;
+    private final TrelloAccess trelloAccess;
     private final GrainConnection grain;
     private final GrainConnector grainConnector;
     private final SyncService syncService;
@@ -77,12 +81,12 @@ public class ToolPanels {
     private final Map<Long, Cached<TrelloBoard>> boardCache = new ConcurrentHashMap<>();
 
     public ToolPanels(LinearConnection linear, LinearClient linearClient, TrelloConnection trello,
-                      TrelloClient trelloClient, GrainConnection grain, GrainConnector grainConnector, SyncService syncService, SyncRunRepository runs,
+                      TrelloAccess trelloAccess, GrainConnection grain, GrainConnector grainConnector, SyncService syncService, SyncRunRepository runs,
                       DocumentStore documents) {
         this.linear = linear;
         this.linearClient = linearClient;
         this.trello = trello;
-        this.trelloClient = trelloClient;
+        this.trelloAccess = trelloAccess;
         this.grain = grain;
         this.grainConnector = grainConnector;
         this.syncService = syncService;
@@ -93,7 +97,7 @@ public class ToolPanels {
     /** Puts the Linear and Trello sections and the per-kind counts into the page model. */
     public void addTo(Model model, long tenantId, String confirmDisconnect) {
         model.addAttribute("linear", linearPanel(tenantId, LINEAR.equals(confirmDisconnect)));
-        model.addAttribute("trello", trelloPanel(tenantId, TRELLO.equals(confirmDisconnect)));
+        model.addAttribute("trello", trelloPanel(tenantId));
         model.addAttribute("grain", grainPanel(tenantId, GRAIN.equals(confirmDisconnect)));
         model.addAttribute("grainDays", grainConnector.historyDays());
         List<KindCount> counts = new ArrayList<>();
@@ -113,14 +117,17 @@ public class ToolPanels {
         return teams;
     }
 
-    /** The open boards Trello lists for the token, remembered for a couple of minutes. */
+    /** The open boards Trello lists for the credential Zer0 lends, remembered for a couple of minutes. */
     List<TrelloBoard> availableBoards(long tenantId) throws IOException {
+        return availableBoards(tenantId, null);
+    }
+
+    private List<TrelloBoard> availableBoards(long tenantId, TrelloSession session) throws IOException {
         Cached<TrelloBoard> cached = boardCache.get(tenantId);
         if (cached != null && cached.at().plus(KEEP).isAfter(Instant.now())) {
             return cached.items();
         }
-        TrelloConnection.Credentials credentials = trello.credentials(tenantId);
-        List<TrelloBoard> boards = trelloClient.boards(credentials.key(), credentials.token());
+        List<TrelloBoard> boards = (session == null ? trelloAccess.forTenant(tenantId) : session).boards();
         boardCache.put(tenantId, new Cached<>(boards, Instant.now()));
         return boards;
     }
@@ -152,26 +159,33 @@ public class ToolPanels {
         return connected(LINEAR, title, credential.get(), sourceId, confirm, choices, error);
     }
 
-    private Panel trelloPanel(long tenantId, boolean confirm) {
-        String title = "Trello";
-        if (!trello.canStoreSecrets()) {
-            return new Panel(TRELLO, title, "setup", null, false, false, 0, null, null, List.of());
-        }
-        Optional<SourceCredential> credential = trello.credential(tenantId);
-        if (credential.isEmpty()) {
-            return new Panel(TRELLO, title, "disconnected", null, false, false, 0, null, null, List.of());
-        }
-        long sourceId = credential.get().sourceId();
+    /** Trello comes from Zer0: no key to connect, only the boards to choose and the sync log. */
+    private Panel trelloPanel(long tenantId) {
+        String account = null;
         List<Choice> choices = null;
         String error = null;
         try {
+            TrelloSession session = trelloAccess.forTenant(tenantId);
+            account = session.account();
             Set<String> chosen = trello.boards(tenantId).stream().map(TrelloBoard::id).collect(Collectors.toSet());
-            choices = availableBoards(tenantId).stream()
+            choices = availableBoards(tenantId, session).stream()
                     .map(b -> new Choice(b.id(), b.name(), chosen.contains(b.id()))).toList();
         } catch (IOException | RuntimeException e) {
             error = describe("Trello", e);
         }
-        return connected(TRELLO, title, credential.get(), sourceId, confirm, choices, error);
+        Optional<Source> source = trello.source(tenantId);
+        boolean running = false;
+        long count = 0;
+        List<SourcesController.RunRow> rows = new ArrayList<>();
+        if (source.isPresent()) {
+            long sourceId = source.get().id();
+            running = syncService.isRunning(tenantId, sourceId);
+            for (SyncRun run : runs.recent(tenantId, sourceId, RECENT_RUNS)) {
+                rows.add(SourcesController.runRow(run, running && rows.isEmpty()));
+            }
+            count = documents.count(tenantId, sourceId);
+        }
+        return new Panel(TRELLO, "Trello", "zer0", account, false, running, count, choices, error, rows);
     }
 
     private Panel grainPanel(long tenantId, boolean confirm) {

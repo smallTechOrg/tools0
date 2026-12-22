@@ -2,9 +2,8 @@ package com.tools0.action;
 
 import com.tools0.action.PendingAction.Kind;
 import com.tools0.source.linear.LinearClient;
+import com.tools0.source.SourceAccessException;
 import com.tools0.source.linear.LinearConnection;
-import com.tools0.source.trello.TrelloClient;
-import com.tools0.source.trello.TrelloConnection;
 import java.io.IOException;
 import java.time.Clock;
 import java.time.Duration;
@@ -17,13 +16,19 @@ import org.springframework.stereotype.Service;
 
 /**
  * Carries out or drops a drafted issue or card when the person who asked clicks a button. This
- * is the only place tools0 writes to Linear or Trello. Only the person who asked may confirm, a
+ * is the only place tools0's Slack answers write to Linear. Only the person who asked may confirm, a
  * draft older than an hour has expired, and of two clicks only the first creates anything.
+ *
+ * <p>Trello cards are no longer created here (SMA-219): Trello is borrowed from Zer0, and a write needs the person's
+ * Zer0 identity, which a Slack button click does not carry. A Trello draft left from before fails with
+ * {@link #TRELLO_VIA_ZER0} and nothing is created.
  */
 @Service
 public class ActionService {
 
     public static final Duration EXPIRES_AFTER = Duration.ofHours(1);
+    public static final String TRELLO_VIA_ZER0 = "Trello cards are now created through Zer0, which knows who is "
+            + "asking. Ask Zer0 to add the card.";
 
     public enum Result { CREATED, FAILED, EXPIRED, CANCELLED, NOT_FOUND, NOT_REQUESTER, ALREADY_HANDLED }
 
@@ -36,23 +41,18 @@ public class ActionService {
     private final PendingActionRepository pending;
     private final LinearConnection linearConnection;
     private final LinearClient linear;
-    private final TrelloConnection trelloConnection;
-    private final TrelloClient trello;
     private final Clock clock;
 
     @Autowired
-    public ActionService(PendingActionRepository pending, LinearConnection linearConnection, LinearClient linear,
-                         TrelloConnection trelloConnection, TrelloClient trello) {
-        this(pending, linearConnection, linear, trelloConnection, trello, Clock.systemUTC());
+    public ActionService(PendingActionRepository pending, LinearConnection linearConnection, LinearClient linear) {
+        this(pending, linearConnection, linear, Clock.systemUTC());
     }
 
     public ActionService(PendingActionRepository pending, LinearConnection linearConnection, LinearClient linear,
-                         TrelloConnection trelloConnection, TrelloClient trello, Clock clock) {
+                         Clock clock) {
         this.pending = pending;
         this.linearConnection = linearConnection;
         this.linear = linear;
-        this.trelloConnection = trelloConnection;
-        this.trello = trello;
         this.clock = clock;
     }
 
@@ -115,10 +115,7 @@ public class ActionService {
                     draft.description(), priorityNumber(draft.params().get("priority")));
             return new Made(issue.identifier(), issue.url());
         }
-        TrelloConnection.Credentials credentials = trelloConnection.credentials(tenantId);
-        TrelloClient.CreatedCard card = trello.createCard(credentials.key(), credentials.token(),
-                draft.params().get("listId"), draft.title(), draft.description());
-        return new Made(draft.title(), card.url());
+        throw new SourceAccessException(TRELLO_VIA_ZER0);
     }
 
     /** Linear's numbers: 1 urgent, 2 high, 3 medium, 4 low. No priority or none: left unset. */

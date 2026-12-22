@@ -82,15 +82,40 @@ class CredentialStorageTest extends IntegrationTest {
     }
 
     @Test
-    void aTrelloKeyAndTokenAreStoredAsCiphertextOnly() throws Exception {
-        TrelloConnection trello = new TrelloConnection(cipher, sources, credentials, store);
+    void migrationV13DeletesOnlyTrellosOldCredentialAndKeepsTheSourceBoardsAndOtherCredentials() throws Exception {
+        // SMA-219: Trello comes from Zer0, so the key and token an earlier tools0 stored are deleted by V13.
+        Source trelloSource = sources.findOrCreate(tenant.id(), TrelloConnection.KIND, TrelloConnection.NAME,
+                TrelloConnection.VISIBILITY);
+        credentials.saveSecret(tenant.id(), trelloSource.id(), "Asha",
+                cipher.encrypt("{\"key\":\"" + PLAIN_TRELLO_KEY + "\",\"token\":\"" + PLAIN_TRELLO_TOKEN + "\"}"));
+        TrelloConnection trello = new TrelloConnection(sources);
+        trello.setBoards(tenant.id(), java.util.List.of(new com.tools0.source.trello.TrelloBoard("b1", "Roadmap")));
+        LinearConnection linear = new LinearConnection(cipher, sources, credentials, store);
+        linear.connect(tenant.id(), "Acme", PLAIN_KEY);
+        GrainConnection grain = new GrainConnection(cipher, sources, credentials, store);
+        grain.connect(tenant.id(), "Acme Workspace", "grain_pat_PLAINTOKEN");
 
-        trello.connect(tenant.id(), "Asha", PLAIN_TRELLO_KEY, PLAIN_TRELLO_TOKEN);
+        jdbc.sql(v13()).update();
 
-        assertThat(wholeRow("TRELLO")).doesNotContain(PLAIN_TRELLO_KEY).doesNotContain(PLAIN_TRELLO_TOKEN);
-        assertThat(trello.credentials(tenant.id()).key()).isEqualTo(PLAIN_TRELLO_KEY);
-        assertThat(trello.credentials(tenant.id()).token()).isEqualTo(PLAIN_TRELLO_TOKEN);
-        assertThat(trello.credentials(tenant.id()).toString()).doesNotContain(PLAIN_TRELLO_KEY, PLAIN_TRELLO_TOKEN);
+        assertThat(credentials.find(tenant.id(), trelloSource.id())).isEmpty();
+        assertThat(trello.source(tenant.id())).isPresent();
+        assertThat(trello.boards(tenant.id())).containsExactly(new com.tools0.source.trello.TrelloBoard("b1", "Roadmap"));
+        assertThat(linear.apiKey(tenant.id())).isEqualTo(PLAIN_KEY);
+        assertThat(grain.token(tenant.id())).isEqualTo("grain_pat_PLAINTOKEN");
+        assertThat(jdbc.sql("SELECT count(*) FROM source_credential").query(Long.class).single()).isEqualTo(2);
+    }
+
+    @Test
+    void migrationV13HasBeenAppliedToTheSchema() {
+        assertThat(jdbc.sql("SELECT success FROM flyway_schema_history WHERE version = '13'")
+                .query(Boolean.class).single()).isTrue();
+    }
+
+    private static String v13() throws java.io.IOException {
+        try (var in = CredentialStorageTest.class.getResourceAsStream(
+                "/db/migration/V13__delete_trello_credential.sql")) {
+            return new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        }
     }
 
     @Test

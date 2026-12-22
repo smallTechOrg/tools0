@@ -29,7 +29,6 @@ import com.tools0.source.linear.LinearConnector;
 import com.tools0.source.slack.SlackChannel;
 import com.tools0.source.slack.SlackHistoryConnection;
 import com.tools0.source.slack.SlackHistoryConnector;
-import com.tools0.source.trello.FakeTrelloClient;
 import com.tools0.source.trello.TrelloConnection;
 import com.tools0.source.trello.TrelloConnector;
 import com.tools0.web.admin.FakeGoogleConfig;
@@ -96,7 +95,7 @@ class SyncNowHostedTest extends Phase6IntegrationTest {
                 new Section("linear", "/admin/sources/linear/sync", t -> linear.connect(t, "Acme", FakeLinearClient.GOOD_KEY),
                         linearConnector, "A Linear sync is already running."),
                 new Section("trello", "/admin/sources/trello/sync",
-                        t -> trello.connect(t, "Asha", FakeTrelloClient.GOOD_KEY, FakeTrelloClient.GOOD_TOKEN),
+                        t -> trello.setBoards(t, List.of(new com.tools0.source.trello.TrelloBoard("b1", "Roadmap"))),
                         trelloConnector, "A Trello sync is already running."),
                 new Section("grain", "/admin/sources/grain/sync", t -> grain.connect(t, "Acme", FakeGrainClient.GOOD_TOKEN),
                         grainConnector, "A Grain sync is already running."),

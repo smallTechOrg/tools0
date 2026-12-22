@@ -2,7 +2,7 @@
 <html lang="en" xmlns:th="http://www.thymeleaf.org">
 <head><meta charset="utf-8"><title>tools0 Linear, Trello and Grain sections</title></head>
 <body>
-<!-- One section of the Sources page for a tool that is connected with a pasted key: Linear, Trello or Grain. -->
+<!-- One section of the Sources page for Linear or Grain (connected with a pasted key) or Trello (comes from Zer0). -->
 <th:block th:fragment="tool(p)">
   <h2 th:id="${p.id}" th:text="${p.title}">Linear</h2>
 
@@ -32,25 +32,6 @@
         <button class="primary" type="submit">Connect Linear</button>
       </form>
     </th:block>
-    <th:block th:if="${p.id == 'trello'}">
-      <p>tools0 reads boards and cards, and can add a new card when someone asks (after they confirm). It never
-        edits or deletes anything in Trello.</p>
-      <ol>
-        <li>Open <a href="https://trello.com/power-ups/admin" target="_blank" rel="noopener noreferrer">trello.com/power-ups/admin</a>
-          and choose <b>New</b> to make a Power-Up. Open its <b>API key</b> page and copy the key.</li>
-        <li>On that page choose to generate a <b>Token</b>, allow it, and copy it. It needs read and write
-          access, because tools0 adds cards when asked.</li>
-        <li>Paste both below. tools0 tests them, then stores them encrypted.</li>
-      </ol>
-      <form method="post" action="/admin/sources/trello/connect">
-        <input type="hidden" name="_csrf" th:value="${csrf}">
-        <p><input type="password" name="apiKey" placeholder="API key" autocomplete="off" required
-                  style="width:100%;font:inherit;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--text)"></p>
-        <p><input type="password" name="token" placeholder="Token" autocomplete="off" required
-                  style="width:100%;font:inherit;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--text)"></p>
-        <button class="primary" type="submit">Connect Trello</button>
-      </form>
-    </th:block>
     <th:block th:if="${p.id == 'grain'}">
       <p>tools0 reads meeting recordings: the AI summary, notes, highlights and transcript. It never edits or
         deletes anything in Grain. Only the last <span th:text="${grainDays}">365</span> days are indexed.</p>
@@ -70,9 +51,20 @@
     </th:block>
   </div>
 
-  <!-- Connected -->
-  <th:block th:if="${p.state == 'connected'}">
-    <div class="card" th:id="${p.id + '-connected'}">
+  <!-- Connected, or borrowed from Zer0 (Trello) -->
+  <th:block th:if="${p.state == 'connected' or p.state == 'zer0'}">
+    <div class="card pad" th:if="${p.state == 'zer0'}" th:id="${p.id + '-zer0'}">
+      <p><b th:text="${p.title + ' comes from Zer0.'}">Trello comes from Zer0.</b> tools0 stores no Trello key or
+        token: it borrows Zer0's Trello connection for each sync and each request, and only reads boards here.</p>
+      <p th:if="${p.listError == null}" th:id="${p.id + '-zer0-account'}">Zer0 is connected to Trello<th:block
+          th:if="${p.account != null}"> as <b th:text="${p.account}">account</b></th:block> ·
+        <span th:text="${p.documents}">0</span> documents indexed.</p>
+      <p th:if="${p.listError != null}" class="DOWN" th:id="${p.id + '-zer0-refused'}" th:text="${p.listError}">reason</p>
+      <p class="sub">To connect or reconnect Trello, a Zer0 admin opens <b>Connections</b> in Zer0
+        (<code>/admin/t/&lt;tenant&gt;/connections</code>), connects Trello, and enables the agent link
+        <b>tools0 → trello</b> with <code>trello:read</code> and <code>trello:write</code>.</p>
+    </div>
+    <div class="card" th:if="${p.state == 'connected'}" th:id="${p.id + '-connected'}">
       <div class="row">
         <div class="detail">Connected to <b th:text="${p.account}">Workspace</b> ·
           <span th:text="${p.documents}">0</span> documents indexed. The key is stored encrypted and is not shown.</div>
@@ -93,7 +85,7 @@
       </div>
     </div>
 
-    <div class="card msg error" th:if="${p.listError != null}" th:id="${p.id + '-error'}" th:text="${p.listError}">error</div>
+    <div class="card msg error" th:if="${p.listError != null and p.state != 'zer0'}" th:id="${p.id + '-error'}" th:text="${p.listError}">error</div>
 
     <h3 style="padding-left:0;margin-top:16px" th:if="${p.id != 'grain'}" th:text="${p.id == 'linear' ? 'Teams to include' : 'Boards to include'}">Teams</h3>
     <form method="post" th:action="${'/admin/sources/' + p.id + (p.id == 'linear' ? '/teams' : '/boards')}"

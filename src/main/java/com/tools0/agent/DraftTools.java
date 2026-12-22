@@ -6,14 +6,8 @@ import com.tools0.action.PendingActionRepository;
 import com.tools0.agent.Agent.AgentRequest;
 import com.tools0.agent.Agent.ProgressListener;
 import com.tools0.agent.LlmClient.ToolSpec;
-import com.tools0.source.SourceAccessException;
 import com.tools0.source.linear.LinearConnection;
 import com.tools0.source.linear.LinearTeam;
-import com.tools0.source.trello.TrelloBoard;
-import com.tools0.source.trello.TrelloClient;
-import com.tools0.source.trello.TrelloClient.BoardList;
-import com.tools0.source.trello.TrelloConnection;
-import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -26,9 +20,13 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 /**
- * Tools for Linear and Trello that the model gets only when that tool is connected and has
- * something chosen. The two create tools do not create anything: they store a draft, and the
- * person who asked confirms it with a button in Slack (see ActionService).
+ * Tools for Linear that the model gets only when Linear is connected and has a team chosen. The create tool does
+ * not create anything: it stores a draft, and the person who asked confirms it with a button in Slack (see
+ * ActionService).
+ *
+ * <p>Trello cards are no longer drafted from Slack (SMA-219): Trello is borrowed from Zer0 and a write needs the
+ * person's Zer0 identity, which a Slack answer does not have. The Trello tool names are still recognised so a stray
+ * call gets {@link com.tools0.action.ActionService#TRELLO_VIA_ZER0} instead of a failure.
  */
 @Component
 class DraftTools implements ActionTools {
@@ -52,15 +50,10 @@ class DraftTools implements ActionTools {
             + "they can confirm or cancel it, and never say it has been created.";
 
     private final LinearConnection linear;
-    private final TrelloConnection trello;
-    private final TrelloClient trelloClient;
     private final PendingActionRepository pending;
 
-    DraftTools(LinearConnection linear, TrelloConnection trello, TrelloClient trelloClient,
-            PendingActionRepository pending) {
+    DraftTools(LinearConnection linear, PendingActionRepository pending) {
         this.linear = linear;
-        this.trello = trello;
-        this.trelloClient = trelloClient;
         this.pending = pending;
     }
 
@@ -86,25 +79,6 @@ class DraftTools implements ActionTools {
                     List.of("team_key", "title", "description", "priority"),
                     true));
         }
-        if (trelloReady(tenantId)) {
-            specs.add(new ToolSpec(LIST_BOARDS,
-                    "List the Trello boards cards can be added to, each with its lists. Call this before "
-                            + "create_trello_card to choose a valid board and list.",
-                    obj(), List.of(), false));
-            specs.add(new ToolSpec(CREATE_CARD,
-                    "Draft a new Trello card for the person to confirm." + ONLY_WHEN_ASKED,
-                    obj(
-                            "board", obj("type", "string",
-                                    "description", "The board's name exactly as list_trello_boards_and_lists shows it."),
-                            "list", obj("type", "string",
-                                    "description", "The name of a list on that board, exactly as shown."),
-                            "title", obj("type", "string", "description", "A short, specific card title."),
-                            "description", obj("type", "string",
-                                    "description", "What is needed and why, in plain text, with any context "
-                                            + "from the thread.")),
-                    List.of("board", "list", "title", "description"),
-                    true));
-        }
         return specs;
     }
 
@@ -125,9 +99,8 @@ class DraftTools implements ActionTools {
                 case LIST_TEAMS -> linearReady(tenantId) ? listTeams(tenantId, progress) : notConnected("Linear");
                 case CREATE_ISSUE -> linearReady(tenantId)
                         ? createIssue(input, request, progress, drafts) : notConnected("Linear");
-                case LIST_BOARDS -> trelloReady(tenantId) ? listBoards(tenantId, progress) : notConnected("Trello");
-                default -> trelloReady(tenantId)
-                        ? createCard(input, request, progress, drafts) : notConnected("Trello");
+                default -> KnowledgeTools.Output.error(com.tools0.action.ActionService.TRELLO_VIA_ZER0
+                        + " Tell the person that.");
             };
         } catch (RuntimeException e) {
             log.warn("tool {} failed for tenant {}: {}", name, tenantId, e.getClass().getSimpleName());
@@ -186,79 +159,6 @@ class DraftTools implements ActionTools {
                 "Linear issue \"" + title + "\" in team " + team.get().key());
     }
 
-    // ---- Trello ---------------------------------------------------------------------------
-
-    private KnowledgeTools.Output listBoards(long tenantId, ProgressListener progress) {
-        progress.onStatus("Checking Trello boards…");
-        TrelloConnection.Credentials credentials;
-        try {
-            credentials = trello.credentials(tenantId);
-        } catch (SourceAccessException e) {
-            return KnowledgeTools.Output.error(e.getMessage());
-        }
-        StringBuilder out = new StringBuilder("Trello boards cards can be added to:\n");
-        for (TrelloBoard board : trello.boards(tenantId)) {
-            out.append("- board: ").append(board.name()).append('\n');
-            try {
-                for (BoardList list : trelloClient.lists(credentials.key(), credentials.token(), board.id())) {
-                    out.append("    list: ").append(list.name()).append('\n');
-                }
-            } catch (IOException e) {
-                out.append("    (its lists could not be read right now)\n");
-            }
-        }
-        return KnowledgeTools.Output.ok(out.toString());
-    }
-
-    private KnowledgeTools.Output createCard(Map<String, Object> input, AgentRequest request,
-            ProgressListener progress, List<PendingAction> drafts) {
-        KnowledgeTools.Output unavailable = unavailable(request);
-        if (unavailable != null) {
-            return unavailable;
-        }
-        String boardName = string(input, "board");
-        String listName = string(input, "list");
-        String title = string(input, "title");
-        String description = input.get("description") instanceof String d ? d.strip() : "";
-        String bad = badFields(title, description);
-        if (bad != null) {
-            return KnowledgeTools.Output.error(bad);
-        }
-        List<TrelloBoard> boards = trello.boards(request.tenantId());
-        Optional<TrelloBoard> board = boards.stream()
-                .filter(b -> b.name().equalsIgnoreCase(boardName) || b.id().equals(boardName)).findFirst();
-        if (board.isEmpty()) {
-            return KnowledgeTools.Output.error("There is no connected Trello board called \"" + boardName
-                    + "\". The boards are: " + String.join(", ", boards.stream().map(TrelloBoard::name).toList())
-                    + ". Call " + LIST_BOARDS + " if unsure.");
-        }
-        List<BoardList> lists;
-        try {
-            TrelloConnection.Credentials credentials = trello.credentials(request.tenantId());
-            lists = trelloClient.lists(credentials.key(), credentials.token(), board.get().id());
-        } catch (IOException e) {
-            return KnowledgeTools.Output.error("Trello's lists for that board could not be read right now. "
-                    + "Tell the person it did not work.");
-        }
-        Optional<BoardList> list = lists.stream()
-                .filter(l -> l.name().equalsIgnoreCase(listName) || l.id().equals(listName)).findFirst();
-        if (list.isEmpty()) {
-            return KnowledgeTools.Output.error("The board \"" + board.get().name() + "\" has no list called \""
-                    + listName + "\". Its lists are: " + String.join(", ", lists.stream().map(BoardList::name).toList())
-                    + ".");
-        }
-        Map<String, String> params = new LinkedHashMap<>();
-        params.put("boardId", board.get().id());
-        params.put("boardName", board.get().name());
-        params.put("listId", list.get().id());
-        params.put("listName", list.get().name());
-        params.put("title", title);
-        params.put("description", description);
-        progress.onStatus("Drafting a Trello card…");
-        return draft(request, Kind.TRELLO_CARD, params, drafts,
-                "Trello card \"" + title + "\" in " + board.get().name() + " / " + list.get().name());
-    }
-
     // ---- shared ---------------------------------------------------------------------------
 
     private KnowledgeTools.Output draft(AgentRequest request, Kind kind, Map<String, String> params,
@@ -314,10 +214,6 @@ class DraftTools implements ActionTools {
 
     private boolean linearReady(long tenantId) {
         return linear.credential(tenantId).isPresent() && !linear.teams(tenantId).isEmpty();
-    }
-
-    private boolean trelloReady(long tenantId) {
-        return trello.credential(tenantId).isPresent() && !trello.boards(tenantId).isEmpty();
     }
 
     private static Map<String, Object> obj(Object... keysAndValues) {

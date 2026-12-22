@@ -116,7 +116,8 @@ class GrainSourcesPageTest extends IntegrationTest {
         assertThat(html).contains("id=\"grain-connected\"").contains("Connected to <b>&lt;b&gt;Acme&lt;/b&gt; &amp; Co</b>")
                 .contains("not shown").doesNotContain(FakeGrainClient.GOOD_TOKEN)
                 .doesNotContain("<b>Acme</b> & Co").doesNotContain("id=\"grain-not-connected\"");
-        assertThat(html).doesNotContain("id=\"grain-choices\"").doesNotContain("Nothing is indexed until you tick");
+        String grainSection = html.substring(html.indexOf("id=\"grain\""));
+        assertThat(grainSection).doesNotContain("id=\"grain-choices\"").doesNotContain("Nothing is indexed until you tick");
     }
 
     @Test

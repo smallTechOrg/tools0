@@ -49,7 +49,7 @@ public class SourceCredentialRepository {
                 .update();
     }
 
-    /** Stores an encrypted JSON secret (Linear, Trello) for a source, replacing any earlier credential. */
+    /** Stores an encrypted JSON secret (Linear, Grain, Gmail, Figma) for a source, replacing any earlier credential. */
     public void saveSecret(long tenantId, long sourceId, String accountName, String encryptedSecret) {
         jdbc.sql("""
                         INSERT INTO source_credential (tenant_id, source_id, account_email, encrypted_secret)

@@ -208,8 +208,9 @@ class AdminIsolationTest extends Phase6IntegrationTest {
         assertThat(credentials(a)).isEqualTo(1);
         assertThat(jdbc.sql("SELECT account_email FROM source_credential WHERE tenant_id = :t")
                 .param("t", a.tenantId()).query(String.class).single()).isEqualTo("Account ALPHA");
-        // Linear, Trello, Grain and Figma disconnects only ever act on the signed-in tenant's own sources.
-        for (String tool : List.of("linear", "trello", "grain", "figma")) {
+        // Linear, Grain and Figma disconnects only ever act on the signed-in tenant's own sources. (Trello has no
+        // disconnect: it comes from Zer0, SMA-219.)
+        for (String tool : List.of("linear", "grain", "figma")) {
             mvc.perform(form("/admin/sources/" + tool + "/disconnect", b, session)).andExpect(status().is3xxRedirection());
         }
         assertThat(credentials(a)).isEqualTo(1);

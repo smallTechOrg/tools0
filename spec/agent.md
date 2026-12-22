@@ -19,8 +19,8 @@ question + thread history
          search_knowledge(query, source_kinds?, limit?)  -> ranked hits with snippets
          read_document(document_id, offset?)             -> full text, paged at 60k chars
          list_recent_documents(limit?)                   -> newest docs, for "what's new"
-         list_linear_teams / list_trello_boards_and_lists  (only when connected)
-         create_linear_issue / create_trello_card          (only when connected; save a draft)
+         list_linear_teams                                 (only when connected)
+         create_linear_issue                               (only when connected; save a draft)
          submit_answer(...)                              -> ends the loop
 ```
 
@@ -33,8 +33,7 @@ question + thread history
 | `list_recent_documents` | optional `limit` | Most recently modified documents. |
 | `list_linear_teams` | none | The selected Linear teams (key, name) and the priorities that can be set. |
 | `create_linear_issue` | `team_key`, `title`, `description`, `priority` (urgent, high, medium, low, none), all required, strict schema | Saves a draft and says nothing was created. |
-| `list_trello_boards_and_lists` | none | The selected boards with their open lists. |
-| `create_trello_card` | `board`, `list`, `title`, `description`, all required, strict schema | Saves a draft and says nothing was created. |
+| `list_trello_boards_and_lists`, `create_trello_card` | (no longer offered, SMA-219) | An error saying Trello cards are now created through Zer0. |
 | `submit_answer` | see below | Ends the loop. |
 
 All tools are tenant-scoped and audience-scoped by the server; the model never passes a
@@ -80,8 +79,11 @@ question text and metadata stay elsewhere (DM questions already show as "DM").
 
 ### Creating issues and cards: the confirm gate
 
-The four Linear and Trello tools are offered per request, only when that source is connected
-and has a team or board chosen; otherwise they do not exist for the model. The create tools are
+The two Linear tools are offered per request, only when Linear is connected and has a team chosen;
+otherwise they do not exist for the model. The two Trello tools are no longer offered (SMA-219: Trello is
+borrowed from Zer0 and a write needs the person's Zer0 identity); a stray call to either returns "Trello cards are
+now created through Zer0, which knows who is asking. Ask Zer0 to add the card.", and a Trello draft left from
+before fails with that message on Create. The create tools are
 described to the model as "use ONLY when the person explicitly asked, in this conversation, for
 the item to be filed; never on your own initiative", and the system prompt repeats it.
 

@@ -17,8 +17,6 @@ import com.tools0.source.SourceRepository;
 import com.tools0.source.drive.DriveTestSetup;
 import com.tools0.source.linear.FakeLinearClient;
 import com.tools0.source.linear.LinearConnection;
-import com.tools0.source.trello.FakeTrelloClient;
-import com.tools0.source.trello.TrelloConnection;
 import java.io.IOException;
 import java.time.Clock;
 import java.time.Duration;
@@ -52,9 +50,7 @@ class ActionServiceTest extends IntegrationTest {
     PendingActionRepository pending;
 
     FakeLinearClient linearApi = new FakeLinearClient();
-    FakeTrelloClient trelloApi = new FakeTrelloClient();
     LinearConnection linear;
-    TrelloConnection trello;
     ActionService service;
     Conversation conversation;
 
@@ -62,10 +58,8 @@ class ActionServiceTest extends IntegrationTest {
     void setUp() {
         TokenCipher cipher = new TokenCipher(DriveTestSetup.ENCRYPTION_KEY);
         linear = new LinearConnection(cipher, sources, credentials, store);
-        trello = new TrelloConnection(cipher, sources, credentials, store);
         linear.connect(tenant.id(), "Acme", FakeLinearClient.GOOD_KEY);
-        trello.connect(tenant.id(), "Asha", FakeTrelloClient.GOOD_KEY, FakeTrelloClient.GOOD_TOKEN);
-        service = new ActionService(pending, linear, linearApi, trello, trelloApi);
+        service = new ActionService(pending, linear, linearApi);
         conversation = TestData.conversation(jdbc, tenant.id(), "C1", "100.1", false);
     }
 
@@ -96,7 +90,7 @@ class ActionServiceTest extends IntegrationTest {
     }
 
     private ActionService at(Instant now) {
-        return new ActionService(pending, linear, linearApi, trello, trelloApi, Clock.fixed(now, ZoneOffset.UTC));
+        return new ActionService(pending, linear, linearApi, Clock.fixed(now, ZoneOffset.UTC));
     }
 
     @Test
@@ -118,17 +112,17 @@ class ActionServiceTest extends IntegrationTest {
     }
 
     @Test
-    void theRequesterConfirmsAndTheCardIsCreatedOnTheDraftedList() {
+    void aTrelloDraftLeftFromBeforeFailsSayingTrelloCardsNowGoThroughZer0() {
+        // SMA-219: a Slack click carries no Zer0 identity, so tools0 cannot borrow Trello to write.
         PendingAction draft = cardDraft("U1");
 
         Outcome outcome = service.confirm(tenant.id(), draft.id(), "U1");
 
-        assertThat(outcome.result()).isEqualTo(Result.CREATED);
-        assertThat(outcome.url()).isEqualTo("https://trello.com/c/NewCard");
-        assertThat(trelloApi.creates).containsExactly(new FakeTrelloClient.CreateCall(FakeTrelloClient.GOOD_KEY,
-                FakeTrelloClient.GOOD_TOKEN, "l-doing", "Book venue", "For the offsite"));
-        assertThat(row(draft).status()).isEqualTo(Status.DONE);
-        assertThat(row(draft).resultUrl()).isEqualTo("https://trello.com/c/NewCard");
+        assertThat(outcome.result()).isEqualTo(Result.FAILED);
+        assertThat(outcome.url()).isNull();
+        assertThat(row(draft).status()).isEqualTo(Status.FAILED);
+        assertThat(row(draft).error()).isEqualTo("SourceAccessException: " + ActionService.TRELLO_VIA_ZER0);
+        assertThat(service.confirm(tenant.id(), draft.id(), "U1").result()).isEqualTo(Result.ALREADY_HANDLED);
     }
 
     @Test
@@ -170,7 +164,7 @@ class ActionServiceTest extends IntegrationTest {
 
     @Test
     void manyClicksAtTheSameMomentCreateExactlyOneItem() throws Exception {
-        PendingAction draft = cardDraft("U1");
+        PendingAction draft = issueDraft("U1");
         int clicks = 8;
         ExecutorService pool = Executors.newFixedThreadPool(clicks);
         CountDownLatch go = new CountDownLatch(1);
@@ -190,7 +184,7 @@ class ActionServiceTest extends IntegrationTest {
 
         assertThat(results).containsOnlyOnce(Result.CREATED);
         assertThat(results.stream().filter(r -> r == Result.ALREADY_HANDLED).count()).isEqualTo(clicks - 1);
-        assertThat(trelloApi.creates).hasSize(1);
+        assertThat(linearApi.creates).hasSize(1);
         assertThat(row(draft).status()).isEqualTo(Status.DONE);
     }
 
@@ -245,15 +239,6 @@ class ActionServiceTest extends IntegrationTest {
         assertThat(failed.resultUrl()).isNull();
         assertThat(service.confirm(tenant.id(), draft.id(), "U1").result()).isEqualTo(Result.ALREADY_HANDLED);
         assertThat(linearApi.creates).hasSize(1);
-    }
-
-    @Test
-    void aRejectedKeyAtConfirmTimeIsAFailureToo() {
-        PendingAction draft = cardDraft("U1");
-        trelloApi.createFailure = new SourceAccessException("Trello rejected the key or token. Reconnect Trello on the Sources page.");
-
-        assertThat(service.confirm(tenant.id(), draft.id(), "U1").result()).isEqualTo(Result.FAILED);
-        assertThat(row(draft).error()).contains("Reconnect Trello");
     }
 
     @Test

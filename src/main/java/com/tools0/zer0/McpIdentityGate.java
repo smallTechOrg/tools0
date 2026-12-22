@@ -28,10 +28,13 @@ public class McpIdentityGate {
 
     private static final Logger log = LoggerFactory.getLogger(McpIdentityGate.class);
 
-    /** Changing tools (they create or change something outside tools0) need editor; everything else viewer. */
+    /**
+     * Changing tools (they create or change something outside tools0) need editor; everything else viewer. Trello's
+     * tools are not listed: Trello is borrowed from Zer0 (SMA-219), and Zer0 decides who gets {@code trello:write}
+     * (the editor role and the agent link), so tools0 does not repeat that rule.
+     */
     static final Map<String, Role> REQUIRED = Map.ofEntries(
             Map.entry("linear_create_issue", Role.EDITOR),
-            Map.entry("trello_create_card", Role.EDITOR),
             Map.entry("drive_create_file", Role.EDITOR),
             Map.entry("drive_copy_file", Role.EDITOR),
             Map.entry("drive_move_file", Role.EDITOR),
@@ -39,8 +42,6 @@ public class McpIdentityGate {
             Map.entry("comment_google_doc", Role.EDITOR),
             Map.entry("linear_update_issue", Role.EDITOR),
             Map.entry("linear_comment", Role.EDITOR),
-            Map.entry("trello_update_card", Role.EDITOR),
-            Map.entry("trello_comment", Role.EDITOR),
             Map.entry("github_comment", Role.EDITOR),
             Map.entry("github_create_issue", Role.EDITOR));
 
