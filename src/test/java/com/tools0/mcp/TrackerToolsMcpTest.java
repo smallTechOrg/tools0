@@ -11,7 +11,7 @@ import com.tools0.source.linear.LinearClient;
 import com.tools0.source.linear.LinearConnection;
 import com.tools0.source.trello.FakeTrelloClient;
 import com.tools0.source.trello.TrelloClient;
-import com.tools0.source.trello.TrelloConnection;
+import com.tools0.source.trello.TrelloAccess;
 import com.tools0.web.admin.FakeToolClientsConfig;
 import com.tools0.zer0.FakeZer0;
 import java.time.Instant;
@@ -27,7 +27,10 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 
-/** SMA-191: read, update and comment on existing Linear issues and Trello cards over MCP. */
+/**
+ * SMA-191: read, update and comment on existing Linear issues and Trello cards over MCP. SMA-219: Trello is borrowed
+ * from Zer0 with the caller's identity, trello:read for reads and trello:write for writes.
+ */
 @AutoConfigureMockMvc
 @Import(FakeToolClientsConfig.class)
 @TestPropertySource(properties = "tools0.encryption-key=dG9vbHMwLXRlc3Qta2V5LTMyLWJ5dGVzLWxvbmchISE=")
@@ -38,6 +41,8 @@ class TrackerToolsMcpTest extends IntegrationTest {
     @DynamicPropertySource
     static void zer0(DynamicPropertyRegistry registry) {
         registry.add("tools0.zer0.issuer", () -> ZER0.issuer);
+        registry.add("tools0.zer0.client-id", () -> FakeZer0.CLIENT_ID);
+        registry.add("tools0.zer0.client-secret", () -> FakeZer0.CLIENT_SECRET);
     }
 
     @Autowired MockMvc mvc;
@@ -45,7 +50,7 @@ class TrackerToolsMcpTest extends IntegrationTest {
     @Autowired FakeLinearClient linear;
     @Autowired FakeTrelloClient trello;
     @Autowired LinearConnection linearConnection;
-    @Autowired TrelloConnection trelloConnection;
+    @Autowired TrelloAccess trelloAccess;
 
     String token;
     String role;
@@ -62,6 +67,11 @@ class TrackerToolsMcpTest extends IntegrationTest {
         jdbc.sql("DELETE FROM mcp_token").update();
         linear.reset();
         trello.reset();
+        ZER0.reset();
+        trelloAccess.forgetAll();
+        // Trello accepts only what Zer0 lends.
+        trello.acceptedKey = FakeZer0.TRELLO_KEY;
+        trello.acceptedToken = FakeZer0.TRELLO_TOKEN;
         role = "editor";
         token = tokens.create(tenant.id(), "Zer0", "test").secret();
 
@@ -87,7 +97,10 @@ class TrackerToolsMcpTest extends IntegrationTest {
 
     private void connectBoth() {
         linearConnection.connect(tenant.id(), "Acme", FakeLinearClient.GOOD_KEY);
-        trelloConnection.connect(tenant.id(), "Asha", FakeTrelloClient.GOOD_KEY, FakeTrelloClient.GOOD_TOKEN);
+    }
+
+    private List<String> trelloScopes() {
+        return ZER0.trelloForms.stream().map(f -> f.get("scope")).toList();
     }
 
     private JsonObject rpc(String method, String params) throws Exception {
@@ -116,7 +129,7 @@ class TrackerToolsMcpTest extends IntegrationTest {
     }
 
     @Test
-    void readsAreReadOnlyAndWritesNeedEditor() throws Exception {
+    void readsAreReadOnlyLinearWritesNeedEditorAndZer0DecidesTrelloWrites() throws Exception {
         java.util.Map<String, Boolean> readOnly = new java.util.HashMap<>();
         rpc("tools/list", "{}").getAsJsonArray("tools").forEach(t -> readOnly.put(
                 t.getAsJsonObject().get("name").getAsString(),
@@ -130,13 +143,23 @@ class TrackerToolsMcpTest extends IntegrationTest {
         ok("linear_get_issue", "{\"issue\":\"ENG-12\"}");
         ok("trello_get_card", "{\"card\":\"AbC123\"}");
         for (String write : List.of("linear_update_issue\",\"arguments\":{\"issue\":\"ENG-12\",\"priority\":1}",
-                "linear_comment\",\"arguments\":{\"issue\":\"ENG-12\",\"body\":\"x\"}",
-                "trello_update_card\",\"arguments\":{\"card\":\"c1\",\"list\":\"Doing\"}",
-                "trello_comment\",\"arguments\":{\"card\":\"c1\",\"text\":\"x\"}")) {
+                "linear_comment\",\"arguments\":{\"issue\":\"ENG-12\",\"body\":\"x\"}")) {
             JsonObject result = rpc("tools/call", "{\"name\":\"" + write + "}");
             assertThat(result.get("isError").getAsBoolean()).isTrue();
             assertThat(result.toString()).contains("editor role");
         }
+        // Trello writes (SMA-219): tools0 asks Zer0 for trello:write and Zer0, not tools0, refuses a viewer.
+        ZER0.trelloForms.clear();
+        ZER0.trelloRefusal = "Only editors may write to Trello through tools0.";
+        try {
+            assertThat(error("trello_update_card", "{\"card\":\"c1\",\"list\":\"Doing\"}"))
+                    .isEqualTo("Only editors may write to Trello through tools0.");
+            assertThat(error("trello_comment", "{\"card\":\"c1\",\"text\":\"x\"}"))
+                    .isEqualTo("Only editors may write to Trello through tools0.");
+        } finally {
+            ZER0.trelloRefusal = null;
+        }
+        assertThat(trelloScopes()).containsOnly("trello:write").isNotEmpty();
         assertThat(linear.updates).isEmpty();
         assertThat(linear.comments).isEmpty();
         assertThat(trello.writes).isEmpty();
@@ -278,7 +301,6 @@ class TrackerToolsMcpTest extends IntegrationTest {
     @Test
     void notConnectedAndUndeclaredArgumentsAreRefusedPlainly() throws Exception {
         assertThat(error("linear_get_issue", "{\"issue\":\"ENG-12\"}")).contains("Linear is not connected");
-        assertThat(error("trello_comment", "{\"card\":\"c1\",\"text\":\"x\"}")).contains("Trello is not connected");
 
         connectBoth();
         assertThat(error("linear_update_issue", "{\"issue\":\"ENG-12\",\"status\":\"Done\"}"))
@@ -288,6 +310,44 @@ class TrackerToolsMcpTest extends IntegrationTest {
         ok("linear_get_issue", "{\"issue\":\"ENG-12\",\"asker_slack_id\":\"U1\"}");
         assertThat(linear.updates).isEmpty();
         assertThat(trello.writes).isEmpty();
+    }
+
+    @Test
+    void trelloReadsBorrowReadAndWritesBorrowWriteFromZer0WithTheCallersIdentity() throws Exception {
+        ok("trello_get_card", "{\"card\":\"AbC123\"}");
+        ok("trello_comment", "{\"card\":\"c1\",\"text\":\"hi\"}");
+        ok("trello_update_card", "{\"card\":\"c1\",\"list\":\"Doing\"}");
+
+        // One loan per scope: the second write reuses the cached trello:write loan.
+        assertThat(trelloScopes()).containsExactly("trello:read", "trello:write");
+        assertThat(ZER0.trelloForms).allSatisfy(form -> assertThat(form)
+                .containsEntry("audience", "trello")
+                .containsEntry("subject_token_type", "urn:ietf:params:oauth:token-type:jwt")
+                .hasEntrySatisfying("subject_token", jwt -> assertThat(jwt).contains(".")));
+        assertThat(jdbc.sql("SELECT count(*) FROM source_credential").query(Long.class).single()).isZero();
+    }
+
+    @Test
+    void zer0sRefusalIsTheToolErrorAndNothingIsWritten() throws Exception {
+        ZER0.trelloRefusal = "Trello no longer accepts Zer0's connection (invalid key). Ask a Zer0 admin to "
+                + "reconnect it at https://zer0.example/admin/t/smalltech/connections.";
+
+        assertThat(error("trello_comment", "{\"card\":\"c1\",\"text\":\"x\"}")).isEqualTo(ZER0.trelloRefusal);
+        assertThat(error("trello_get_card", "{\"card\":\"c1\"}")).isEqualTo(ZER0.trelloRefusal);
+        assertThat(trello.writes).isEmpty();
+    }
+
+    @Test
+    void aTrello401SaysToReconnectInZer0AndTheNextCallBorrowsAgain() throws Exception {
+        ok("trello_get_card", "{\"card\":\"c1\"}");
+        trello.acceptedKey = "rotated-in-zer0";
+
+        assertThat(error("trello_get_card", "{\"card\":\"c1\"}"))
+                .isEqualTo("Trello refused Zer0's connection. Ask a Zer0 admin to reconnect Trello in Zer0.");
+        trello.acceptedKey = FakeZer0.TRELLO_KEY;
+        ok("trello_get_card", "{\"card\":\"c1\"}");
+
+        assertThat(trelloScopes()).containsExactly("trello:read", "trello:read");
     }
 
     @Test

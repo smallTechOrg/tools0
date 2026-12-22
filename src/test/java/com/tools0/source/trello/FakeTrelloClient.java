@@ -1,6 +1,5 @@
 package com.tools0.source.trello;
 
-import com.tools0.source.SourceAccessException;
 import java.io.IOException;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -14,6 +13,7 @@ public class FakeTrelloClient implements TrelloClient {
 
     public record CreateCall(String key, String token, String listId, String name, String desc) {}
 
+    /** What Zer0 lends (the fake Zer0 and {@link TrelloAccessTest} lend the same). */
     public static final String GOOD_KEY = "trello-key-abc";
     public static final String GOOD_TOKEN = "trello-token-xyz";
 
@@ -55,7 +55,7 @@ public class FakeTrelloClient implements TrelloClient {
 
     private void check(String key, String token) throws IOException {
         if (acceptedKey != null && (!acceptedKey.equals(key) || !acceptedToken.equals(token))) {
-            throw new SourceAccessException(HttpTrelloClient.REJECTED);
+            throw new Rejected();
         }
         if (readFailure != null) {
             throw readFailure;

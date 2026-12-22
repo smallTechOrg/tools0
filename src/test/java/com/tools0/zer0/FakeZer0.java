@@ -49,6 +49,15 @@ public final class FakeZer0 {
     public volatile Map<String, String> lastTokenForm;
     /** SMA-202: when set, the token exchange for audience github answers 400 with this description. */
     public volatile String githubRefusal;
+    /** SMA-219: the key and token lent for audience trello, and how long they last. */
+    public static final String TRELLO_KEY = "trello-key-abc";
+    public static final String TRELLO_TOKEN = "trello-token-xyz";
+    public volatile long trelloExpiresIn = 300;
+    /** When set, the token exchange for audience trello answers {@link #trelloRefusalStatus} with this description. */
+    public volatile String trelloRefusal;
+    public volatile int trelloRefusalStatus = 400;
+    /** Every token exchange form for audience trello, oldest first. */
+    public final List<Map<String, String>> trelloForms = new java.util.concurrent.CopyOnWriteArrayList<>();
 
     private FakeZer0() throws IOException {
         key = newKey();
@@ -92,6 +101,10 @@ public final class FakeZer0 {
         grants.clear();
         tokenStatus = 0;
         githubRefusal = null;
+        trelloExpiresIn = 300;
+        trelloRefusal = null;
+        trelloRefusalStatus = 400;
+        trelloForms.clear();
         lastTokenAuthorization = null;
         lastTokenForm = null;
     }
@@ -178,16 +191,21 @@ public final class FakeZer0 {
     }
 
     private void token(HttpExchange ex) throws IOException {
-        lastTokenAuthorization = ex.getRequestHeaders().getFirst("Authorization");
+        String authorization = ex.getRequestHeaders().getFirst("Authorization");
         Map<String, String> form = form(new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
-        lastTokenForm = form;
+        // A Sources page render borrows Trello in the background; that exchange is recorded in trelloForms only, so
+        // lastTokenForm stays the sign-in or GitHub exchange a test looks at.
+        if (!"trello".equals(form.get("audience"))) {
+            lastTokenAuthorization = authorization;
+            lastTokenForm = form;
+        }
         if (tokenStatus != 0) {
             reply(ex, tokenStatus, "{\"error\":\"server_error\"}");
             return;
         }
         String expectedBasic = "Basic " + Base64.getEncoder().encodeToString(
                 (CLIENT_ID + ":" + CLIENT_SECRET).getBytes(StandardCharsets.UTF_8));
-        if (!expectedBasic.equals(lastTokenAuthorization)) {
+        if (!expectedBasic.equals(authorization)) {
             reply(ex, 401, "{\"error\":\"invalid_client\"}");
             return;
         }
@@ -200,6 +218,20 @@ public final class FakeZer0 {
             reply(ex, 200, GSON.toJson(Map.of("access_token", "ghs_borrowed", "issued_token_type",
                     "urn:ietf:params:oauth:token-type:access_token", "token_type", "Bearer", "expires_in", 3600,
                     "scope", form.getOrDefault("scope", ""), "github_account", "smallTechOrg")));
+            return;
+        }
+        if ("urn:ietf:params:oauth:grant-type:token-exchange".equals(form.get("grant_type"))
+                && "trello".equals(form.get("audience"))) {
+            trelloForms.add(form);
+            if (trelloRefusal != null) {
+                reply(ex, trelloRefusalStatus, GSON.toJson(Map.of("error", "invalid_target",
+                        "error_description", trelloRefusal)));
+                return;
+            }
+            reply(ex, 200, GSON.toJson(Map.of("access_token", TRELLO_TOKEN, "trello_key", TRELLO_KEY,
+                    "issued_token_type", "urn:ietf:params:oauth:token-type:access_token", "token_type", "Bearer",
+                    "expires_in", trelloExpiresIn, "scope", form.getOrDefault("scope", ""),
+                    "trello_account", "asharao")));
             return;
         }
         Grant grant = grants.remove(form.getOrDefault("code", ""));

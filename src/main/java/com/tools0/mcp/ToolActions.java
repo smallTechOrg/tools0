@@ -7,8 +7,9 @@ import com.tools0.source.linear.LinearClient;
 import com.tools0.source.linear.LinearConnection;
 import com.tools0.source.linear.LinearTeam;
 import com.tools0.source.trello.TrelloBoard;
+import com.tools0.source.trello.TrelloAccess;
 import com.tools0.source.trello.TrelloClient;
-import com.tools0.source.trello.TrelloConnection;
+import com.tools0.source.trello.TrelloSession;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
@@ -22,7 +23,8 @@ import org.springframework.stereotype.Component;
 /**
  * Linear and Trello over MCP: look up where things can go, and create issues and cards. The create tools change
  * something in the tool, so they are announced with {@code readOnlyHint: false}; the calling agent (Zer0) asks the
- * person to confirm before it calls them. tools0 runs a create call as soon as it arrives.
+ * person to confirm before it calls them. tools0 runs a create call as soon as it arrives. Trello is borrowed from
+ * Zer0 with the caller's identity: {@code trello:read} to list boards, {@code trello:write} to create a card (SMA-219).
  */
 @Component
 public class ToolActions {
@@ -34,14 +36,11 @@ public class ToolActions {
 
     private final LinearConnection linearConnection;
     private final LinearClient linear;
-    private final TrelloConnection trelloConnection;
-    private final TrelloClient trello;
+    private final TrelloAccess trello;
 
-    public ToolActions(LinearConnection linearConnection, LinearClient linear, TrelloConnection trelloConnection,
-            TrelloClient trello) {
+    public ToolActions(LinearConnection linearConnection, LinearClient linear, TrelloAccess trello) {
         this.linearConnection = linearConnection;
         this.linear = linear;
-        this.trelloConnection = trelloConnection;
         this.trello = trello;
     }
 
@@ -111,8 +110,8 @@ public class ToolActions {
                 case "linear_create_issue" -> createIssue(tenantId, args, who);
                 case "linear_list_projects" -> listProjects(tenantId, args);
                 case "linear_list_issues" -> listIssues(tenantId, args, who);
-                case "trello_list_boards" -> trelloBoards(tenantId);
-                case "trello_create_card" -> createCard(tenantId, args);
+                case "trello_list_boards" -> trelloBoards(who);
+                case "trello_create_card" -> createCard(tenantId, args, who);
                 default -> DocsTools.Outcome.fail("Unknown tool: " + name);
             };
         } catch (NotConnected e) {
@@ -137,13 +136,6 @@ public class ToolActions {
             throw new NotConnected("Linear");
         }
         return linearConnection.apiKey(tenantId);
-    }
-
-    private TrelloConnection.Credentials trelloCredentials(long tenantId) throws IOException {
-        if (trelloConnection.credential(tenantId).isEmpty()) {
-            throw new NotConnected("Trello");
-        }
-        return trelloConnection.credentials(tenantId);
     }
 
     private List<LinearTeam> linearTeams(long tenantId) throws IOException {
@@ -283,36 +275,37 @@ public class ToolActions {
         return value.strip();
     }
 
-    private DocsTools.Outcome trelloBoards(long tenantId) throws IOException {
-        TrelloConnection.Credentials c = trelloCredentials(tenantId);
+    private DocsTools.Outcome trelloBoards(com.tools0.zer0.Zer0Tokens.Identity who) throws IOException {
+        TrelloSession t = trello.forPerson(who, false);
         List<Map<String, Object>> out = new ArrayList<>();
-        List<TrelloBoard> boards = trello.boards(c.key(), c.token());
+        List<TrelloBoard> boards = t.boards();
         for (TrelloBoard b : boards.subList(0, Math.min(MAX_BOARDS, boards.size()))) {
-            List<Map<String, Object>> lists = trello.lists(c.key(), c.token(), b.id()).stream()
+            List<Map<String, Object>> lists = t.lists(b.id()).stream()
                     .map(l -> DocsTools.obj("id", l.id(), "name", l.name())).toList();
             out.add(DocsTools.obj("id", b.id(), "name", b.name(), "lists", lists));
         }
         return DocsTools.Outcome.ok(DocsTools.obj("boards", out));
     }
 
-    private DocsTools.Outcome createCard(long tenantId, JsonObject args) throws IOException {
-        TrelloConnection.Credentials c = trelloCredentials(tenantId);
+    private DocsTools.Outcome createCard(long tenantId, JsonObject args, com.tools0.zer0.Zer0Tokens.Identity who)
+            throws IOException {
         String boardRef = required(args, "board", 200);
         String listRef = required(args, "list", 200);
         String title = required(args, "title", MAX_TITLE);
         String description = optional(args, "description", MAX_DESCRIPTION);
-        Optional<TrelloBoard> board = match(trello.boards(c.key(), c.token()), boardRef, TrelloBoard::id,
+        TrelloSession t = trello.forPerson(who, true);
+        Optional<TrelloBoard> board = match(t.boards(), boardRef, TrelloBoard::id,
                 TrelloBoard::name, TrelloBoard::name);
         if (board.isEmpty()) {
             return DocsTools.Outcome.fail("No Trello board matches '" + boardRef + "'. Use trello_list_boards.");
         }
-        Optional<TrelloClient.BoardList> list = match(trello.lists(c.key(), c.token(), board.get().id()), listRef,
+        Optional<TrelloClient.BoardList> list = match(t.lists(board.get().id()), listRef,
                 TrelloClient.BoardList::id, TrelloClient.BoardList::name, TrelloClient.BoardList::name);
         if (list.isEmpty()) {
             return DocsTools.Outcome.fail("No list '" + listRef + "' on board " + board.get().name()
                     + ". Use trello_list_boards.");
         }
-        TrelloClient.CreatedCard card = trello.createCard(c.key(), c.token(), list.get().id(), title,
+        TrelloClient.CreatedCard card = t.createCard(list.get().id(), title,
                 description == null ? "" : description);
         log.info("Trello card created for tenant {} over MCP", tenantId);
         return DocsTools.Outcome.ok(DocsTools.obj("created", true, "url", card.url(), "board", board.get().name(),

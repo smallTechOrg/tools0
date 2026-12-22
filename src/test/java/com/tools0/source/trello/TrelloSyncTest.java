@@ -4,28 +4,27 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.tools0.IntegrationTest;
-import com.tools0.crypto.TokenCipher;
 import com.tools0.knowledge.Audience;
 import com.tools0.knowledge.DocumentStore;
 import com.tools0.knowledge.KnowledgeSearch;
 import com.tools0.knowledge.SearchHit;
 import com.tools0.source.SourceAccessException;
-import com.tools0.source.SourceCredentialRepository;
 import com.tools0.source.SourceRepository;
 import com.tools0.source.SyncCounts;
 import com.tools0.source.SyncRun;
 import com.tools0.source.SyncRunRepository;
 import com.tools0.source.SyncService;
-import com.tools0.source.drive.DriveTestSetup;
 import com.tools0.source.trello.TrelloClient.Card;
 import com.tools0.web.StatusContributor.ComponentStatus;
 import com.tools0.web.StatusContributor.State;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
+/** The Trello sync, with Trello borrowed from Zer0 as the tenant (SMA-219). */
 class TrelloSyncTest extends IntegrationTest {
 
     private static final Audience ANYONE = Audience.sharedOnly();
@@ -43,24 +42,25 @@ class TrelloSyncTest extends IntegrationTest {
     SourceRepository sources;
 
     @Autowired
-    SourceCredentialRepository credentials;
-
-    @Autowired
     SyncRunRepository runs;
 
     @Autowired
     KnowledgeSearch search;
 
     FakeTrelloClient trello;
+    FakeLender zer0;
     TrelloConnection connection;
     TrelloConnector connector;
 
     @BeforeEach
     void setUp() {
         trello = new FakeTrelloClient();
-        connection = new TrelloConnection(new TokenCipher(DriveTestSetup.ENCRYPTION_KEY), sources, credentials, store);
-        connector = new TrelloConnector(trello, connection, store, runs);
-        connection.connect(tenant.id(), "Asha Rao (@asharao)", FakeTrelloClient.GOOD_KEY, FakeTrelloClient.GOOD_TOKEN);
+        trello.acceptedKey = FakeTrelloClient.GOOD_KEY;
+        trello.acceptedToken = FakeTrelloClient.GOOD_TOKEN;
+        zer0 = new FakeLender(Clock.systemUTC());
+        connection = new TrelloConnection(sources);
+        connector = new TrelloConnector(new TrelloAccess(zer0, id -> "smalltech", trello, Clock.systemUTC()),
+                connection, store, runs);
         connection.setBoards(tenant.id(), List.of(ROADMAP));
     }
 
@@ -107,16 +107,75 @@ class TrelloSyncTest extends IntegrationTest {
     }
 
     @Test
-    void aRejectedTokenFailsTheRunWithTheReconnectMessageAndDeletesNothing() throws Exception {
+    void theSyncBorrowsReadOnlyTrelloFromZer0AsTheTenantAndStoresNoCredential() throws Exception {
+        cards(FakeTrelloClient.card("c1", "First", "l-todo", T0));
+
+        sync();
+        sync();
+
+        assertThat(zer0.borrows).containsExactly("tenant:smalltech"); // the second sync uses the cached loan
+        assertThat(jdbc.sql("SELECT count(*) FROM source_credential").query(Long.class).single()).isZero();
+    }
+
+    @Test
+    void aTrello401FailsTheRunWithTheZer0ReconnectMessageAndDeletesNothing() throws Exception {
         cards(FakeTrelloClient.card("c1", "First", "l-todo", T0));
         sync();
-        trello.readFailure = new SourceAccessException(HttpTrelloClient.REJECTED);
+        trello.acceptedKey = "rotated-in-zer0";
 
         SyncRun run = syncService.run(tenant.id(), connector).orElseThrow();
 
         assertThat(run.status()).isEqualTo(SyncRun.FAILED);
-        assertThat(run.error()).isEqualTo("Trello rejected the key or token. Reconnect Trello on the Sources page.");
+        assertThat(run.error()).isEqualTo(
+                "Trello refused Zer0's connection. Ask a Zer0 admin to reconnect Trello in Zer0.");
         assertThat(store.modifiedTimes(tenant.id(), sourceId())).containsKeys("card:c1", "board:b1");
+        // The rejected loan was dropped: the next run asks Zer0 again.
+        syncService.run(tenant.id(), connector);
+        assertThat(zer0.borrows).containsExactly("tenant:smalltech", "tenant:smalltech");
+    }
+
+    @Test
+    void zer0RefusingFailsTheRunWithItsSentenceInOneLogLineAndDeletesNothing() throws Exception {
+        cards(FakeTrelloClient.card("c1", "First", "l-todo", T0));
+        sync();
+        connector = new TrelloConnector(new TrelloAccess(zer0, id -> "smalltech", trello, Clock.systemUTC()),
+                connection, store, runs); // no cached loan
+        zer0.refusal = "Trello no longer accepts Zer0's connection (invalid key). Ask a Zer0 admin to reconnect it.";
+
+        ch.qos.logback.classic.Logger logger =
+                (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(SyncService.class);
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> logs =
+                new ch.qos.logback.core.read.ListAppender<>();
+        logs.start();
+        logger.addAppender(logs);
+        SyncRun run;
+        try {
+            run = syncService.run(tenant.id(), connector).orElseThrow();
+        } finally {
+            logger.detachAppender(logs);
+        }
+
+        assertThat(run.status()).isEqualTo(SyncRun.FAILED);
+        assertThat(run.error()).isEqualTo("Zer0 did not lend Trello to tools0: Trello no longer accepts Zer0's "
+                + "connection (invalid key). Ask a Zer0 admin to reconnect it.");
+        assertThat(store.modifiedTimes(tenant.id(), sourceId())).containsKeys("card:c1", "board:b1");
+        List<ch.qos.logback.classic.spi.ILoggingEvent> failed = logs.list.stream()
+                .filter(e -> e.getFormattedMessage().contains(") failed: ")).toList();
+        assertThat(failed).hasSize(1);
+        assertThat(failed.get(0).getFormattedMessage()).contains("Trello", "Zer0").doesNotContain("\n");
+        assertThat(failed.get(0).getThrowableProxy()).isNull(); // no stack trace
+    }
+
+    @Test
+    void zer0OutOfReachFailsTheRunCleanly() throws Exception {
+        zer0.unreachable = "Zer0 token endpoint answered 502";
+        cards(FakeTrelloClient.card("c1", "First", "l-todo", T0));
+
+        SyncRun run = syncService.run(tenant.id(), connector).orElseThrow();
+
+        assertThat(run.status()).isEqualTo(SyncRun.FAILED);
+        assertThat(run.error()).isEqualTo("Could not borrow Trello from Zer0 (Zer0 token endpoint answered 502). "
+                + "Try again in a moment.");
     }
 
     @Test
@@ -163,24 +222,19 @@ class TrelloSyncTest extends IntegrationTest {
     }
 
     @Test
-    void syncingWithoutAConnectionIsRefused() {
-        connection.disconnect(tenant.id());
+    void withoutAZer0TenantTheSyncIsRefusedPlainly() {
+        connector = new TrelloConnector(new TrelloAccess(zer0, id -> null, trello, Clock.systemUTC()), connection,
+                store, runs);
 
         assertThatThrownBy(() -> sync()).isInstanceOf(SourceAccessException.class)
-                .hasMessageContaining("Trello is not connected");
+                .hasMessageContaining("Zer0 tenant");
+        assertThat(zer0.borrows).isEmpty();
     }
 
     @Test
-    void disconnectingRemovesTheSecretAndTheDocumentsButKeepsTheBoards() throws Exception {
-        cards(FakeTrelloClient.card("c1", "First", "l-todo", T0));
-        sync();
-
-        connection.disconnect(tenant.id());
-
-        assertThat(connection.credential(tenant.id())).isEmpty();
-        assertThat(store.count(tenant.id(), sourceId())).isZero();
-        assertThat(connection.boards(tenant.id())).containsExactly(ROADMAP);
-        assertThat(search.search(tenant.id(), ANYONE, "first", 5).hits()).isEmpty();
+    void aSourceRowWithoutAnyStoredCredentialIsConfiguredOnceBoardsAreChosen() {
+        assertThat(jdbc.sql("SELECT count(*) FROM source_credential").query(Long.class).single()).isZero();
+        assertThat(connector.configured(tenant.id())).isTrue();
     }
 
     @Test
@@ -192,13 +246,9 @@ class TrelloSyncTest extends IntegrationTest {
 
     @Test
     void statusSaysWhatIsMissingWhatFailedAndHowMuchIsIndexed() throws Exception {
-        connection.disconnect(tenant.id());
-        assertThat(connector.status(tenant.id())).isEqualTo(
-                ComponentStatus.off("Trello", "not connected — connect it on the Sources page"));
-
-        connection.connect(tenant.id(), "Asha", FakeTrelloClient.GOOD_KEY, FakeTrelloClient.GOOD_TOKEN);
         connection.setBoards(tenant.id(), List.of());
-        assertThat(connector.status(tenant.id())).isEqualTo(ComponentStatus.off("Trello", "connected, nothing chosen yet"));
+        assertThat(connector.status(tenant.id())).isEqualTo(ComponentStatus.off("Trello",
+                "from Zer0, no boards chosen yet — choose them on the Sources page"));
 
         connection.setBoards(tenant.id(), List.of(ROADMAP));
         assertThat(connector.status(tenant.id()).detail()).contains("waiting for first sync");
@@ -208,9 +258,9 @@ class TrelloSyncTest extends IntegrationTest {
         assertThat(connector.status(tenant.id()).state()).isEqualTo(State.UP);
         assertThat(connector.status(tenant.id()).detail()).startsWith("2 documents, last sync ");
 
-        trello.readFailure = new SourceAccessException(HttpTrelloClient.REJECTED);
+        trello.acceptedKey = "rotated-in-zer0";
         syncService.run(tenant.id(), connector);
         assertThat(connector.status(tenant.id()).state()).isEqualTo(State.DOWN);
-        assertThat(connector.status(tenant.id()).detail()).startsWith("last sync failed: Trello rejected the key or token");
+        assertThat(connector.status(tenant.id()).detail()).startsWith("last sync failed: Trello refused Zer0's connection");
     }
 }

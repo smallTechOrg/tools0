@@ -17,9 +17,11 @@ import com.tools0.source.linear.LinearConnection;
 import com.tools0.source.linear.LinearConnector;
 import com.tools0.source.linear.LinearTeam;
 import com.tools0.source.trello.FakeTrelloClient;
+import com.tools0.source.trello.TrelloAccess;
 import com.tools0.source.trello.TrelloBoard;
 import com.tools0.source.trello.TrelloConnection;
 import com.tools0.source.trello.TrelloConnector;
+import com.tools0.zer0.FakeZer0;
 import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -35,11 +37,26 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
-/** The Linear and Trello sections of the Sources page, with both tools' network edges faked. */
+/**
+ * The Linear and Trello sections of the Sources page, with both tools' network edges faked. Trello comes from Zer0
+ * (SMA-219): the fake Zer0 lends the key and token the fake Trello accepts.
+ */
 @AutoConfigureMockMvc
 @Import(FakeToolClientsConfig.class)
 @TestPropertySource(properties = "tools0.encryption-key=dG9vbHMwLXRlc3Qta2V5LTMyLWJ5dGVzLWxvbmchISE=")
 class ToolSourcesPageTest extends IntegrationTest {
+
+    static final FakeZer0 ZER0 = FakeZer0.shared();
+
+    @org.springframework.test.context.DynamicPropertySource
+    static void zer0(org.springframework.test.context.DynamicPropertyRegistry registry) {
+        registry.add("tools0.zer0.issuer", () -> ZER0.issuer);
+        registry.add("tools0.zer0.client-id", () -> FakeZer0.CLIENT_ID);
+        registry.add("tools0.zer0.client-secret", () -> FakeZer0.CLIENT_SECRET);
+    }
+
+    @Autowired
+    TrelloAccess trelloAccess;
 
     private static final Instant T0 = Instant.parse("2026-03-01T09:00:00Z");
 
@@ -80,6 +97,10 @@ class ToolSourcesPageTest extends IntegrationTest {
         assertThat(DriveTestSetup.ENCRYPTION_KEY).isEqualTo("dG9vbHMwLXRlc3Qta2V5LTMyLWJ5dGVzLWxvbmchISE=");
         linearApi.reset();
         trelloApi.reset();
+        trelloApi.acceptedKey = FakeZer0.TRELLO_KEY;
+        trelloApi.acceptedToken = FakeZer0.TRELLO_TOKEN;
+        ZER0.reset();
+        trelloAccess.forgetAll();
         panels.forget(tenant.id());
         session = new MockHttpSession();
     }
@@ -95,14 +116,15 @@ class ToolSourcesPageTest extends IntegrationTest {
     // --- not connected ---------------------------------------------------------------------
 
     @Test
-    void notConnectedShowsTheStepsAndPasswordFieldsForBothTools() throws Exception {
+    void notConnectedShowsTheStepsForLinearAndTrelloAsComingFromZer0() throws Exception {
         String html = page("/admin/sources");
 
-        assertThat(html).contains("id=\"linear-not-connected\"", "id=\"trello-not-connected\"");
+        assertThat(html).contains("id=\"linear-not-connected\"").doesNotContain("id=\"trello-not-connected\"");
         assertThat(html).contains("Personal API keys", "Security &amp; access", "lin_api_");
-        assertThat(html).contains("trello.com/power-ups/admin", "read and write");
-        assertThat(html).contains("<input type=\"password\" name=\"apiKey\"", "<input type=\"password\" name=\"token\"");
-        assertThat(html).contains("action=\"/admin/sources/linear/connect\"", "action=\"/admin/sources/trello/connect\"");
+        assertThat(html).contains("<input type=\"password\" name=\"apiKey\"")
+                .doesNotContain("<input type=\"password\" name=\"token\" placeholder=\"Token\"");
+        assertThat(html).contains("action=\"/admin/sources/linear/connect\"")
+                .doesNotContain("/admin/sources/trello/connect").doesNotContain("trello.com/power-ups/admin");
         assertThat(html).doesNotContain("id=\"linear-connected\"").doesNotContain("id=\"trello-connected\"");
         assertThat(linearApi.keysSeen).isEmpty();
     }
@@ -111,7 +133,7 @@ class ToolSourcesPageTest extends IntegrationTest {
     void theStatusPageListsBothTools() throws Exception {
         String html = mvc.perform(get("/")).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
 
-        assertThat(html).contains("Linear", "Trello", "not connected");
+        assertThat(html).contains("Linear", "Trello", "not connected", "from Zer0");
     }
 
     // --- Linear -------------------------------------------------------------------------------
@@ -289,42 +311,49 @@ class ToolSourcesPageTest extends IntegrationTest {
     // --- Trello -------------------------------------------------------------------------------
 
     @Test
-    void aKeyOrTokenTrelloRejectsIsNotStored() throws Exception {
-        trelloApi.acceptedKey = FakeTrelloClient.GOOD_KEY;
-        trelloApi.acceptedToken = FakeTrelloClient.GOOD_TOKEN;
+    void trelloShowsTheAccountZer0LendsAndTheBoardsToChooseWithoutStoringAnything() throws Exception {
+        String html = page("/admin/sources");
 
-        MvcResult result = mvc.perform(form("/admin/sources/trello/connect").param("apiKey", FakeTrelloClient.GOOD_KEY)
-                        .param("token", "wrong-token"))
-                .andExpect(status().isFound()).andExpect(redirectedUrl("/admin/sources#trello")).andReturn();
-
-        assertThat(follow(result)).contains("Trello did not accept that key and token").contains("Nothing was saved")
-                .doesNotContain("wrong-token");
-        assertThat(credentialRows()).isZero();
-        MvcResult missing = mvc.perform(form("/admin/sources/trello/connect").param("apiKey", FakeTrelloClient.GOOD_KEY))
-                .andReturn();
-        assertThat(follow(missing)).contains("Paste both the Trello API key and the token.");
+        assertThat(html).contains("id=\"trello-zer0\"", "Trello comes from Zer0.", "id=\"trello-zer0-account\"",
+                "Zer0 is connected to Trello as <b>asharao</b>", "/admin/t/&lt;tenant&gt;/connections",
+                "tools0 → trello", "trello:read", "trello:write");
+        assertThat(html).contains(">Roadmap<", ">Hiring<", "id=\"trello-choices\"", "id=\"trello-sync\"")
+                .doesNotContain("id=\"trello-zer0-refused\"").doesNotContain("/admin/sources/trello/disconnect")
+                .doesNotContain(FakeZer0.TRELLO_KEY).doesNotContain(FakeZer0.TRELLO_TOKEN);
+        assertThat(ZER0.trelloForms).isNotEmpty().allSatisfy(form -> assertThat(form)
+                .containsEntry("subject_token_type", "urn:zer0:params:oauth:token-type:tenant")
+                .containsEntry("subject_token", tenant.slug()).containsEntry("scope", "trello:read"));
         assertThat(credentialRows()).isZero();
     }
 
     @Test
-    void validCredentialsAreStoredEncryptedAndTheAccountNameShown() throws Exception {
-        MvcResult result = mvc.perform(form("/admin/sources/trello/connect").param("apiKey", FakeTrelloClient.GOOD_KEY)
-                        .param("token", FakeTrelloClient.GOOD_TOKEN))
-                .andExpect(status().isFound()).andReturn();
-        String html = follow(result);
+    void whenZer0RefusesTheSectionShowsItsReasonAndStillOffersSync() throws Exception {
+        ZER0.trelloRefusal = "Trello no longer accepts Zer0's connection (invalid key). Ask a Zer0 admin to "
+                + "reconnect it.";
 
-        String stored = jdbc.sql("SELECT CAST(source_credential AS text) FROM source_credential").query(String.class).single();
-        assertThat(stored).doesNotContain(FakeTrelloClient.GOOD_KEY).doesNotContain(FakeTrelloClient.GOOD_TOKEN);
-        assertThat(trello.credentials(tenant.id()).key()).isEqualTo(FakeTrelloClient.GOOD_KEY);
-        assertThat(trello.credentials(tenant.id()).token()).isEqualTo(FakeTrelloClient.GOOD_TOKEN);
-        assertThat(html).contains("Connected as Asha Rao (@asharao).").contains("id=\"trello-connected\"")
-                .contains("Connected to <b>Asha Rao (@asharao)</b>").contains(">Roadmap<").contains(">Hiring<")
-                .doesNotContain(FakeTrelloClient.GOOD_KEY).doesNotContain(FakeTrelloClient.GOOD_TOKEN);
+        String html = page("/admin/sources");
+
+        assertThat(html).contains("id=\"trello-zer0-refused\"", "Zer0 did not lend Trello to tools0: Trello no "
+                + "longer accepts Zer0&#39;s connection (invalid key)").doesNotContain("id=\"trello-zer0-account\"")
+                .doesNotContain("id=\"trello-choices\"").contains("action=\"/admin/sources/trello/sync\"");
+        String saved = follow(mvc.perform(form("/admin/sources/trello/boards").param("choice", "b1")).andReturn());
+        assertThat(saved).contains("Nothing was saved");
+        assertThat(trello.boards(tenant.id())).isEmpty();
+    }
+
+    @Test
+    void theOldKeyAndTokenFormIsGone() throws Exception {
+        int status = mvc.perform(form("/admin/sources/trello/connect").param("apiKey", FakeTrelloClient.GOOD_KEY)
+                .param("token", FakeTrelloClient.GOOD_TOKEN)).andReturn().getResponse().getStatus();
+        int disconnect = mvc.perform(form("/admin/sources/trello/disconnect")).andReturn().getResponse().getStatus();
+
+        assertThat(status).isBetween(400, 499);
+        assertThat(disconnect).isBetween(400, 499);
+        assertThat(credentialRows()).isZero();
     }
 
     @Test
     void savingTheBoardSelectionStoresIdAndName() throws Exception {
-        connectTrello();
 
         String html = follow(mvc.perform(form("/admin/sources/trello/boards").param("choice", "b2")
                 .param("choice", "b-bogus")).andExpect(status().isFound()).andReturn());
@@ -340,7 +369,6 @@ class ToolSourcesPageTest extends IntegrationTest {
 
     @Test
     void boardNamesAreEscaped() throws Exception {
-        connectTrello();
         trelloApi.boards.add(new TrelloBoard("b3", "<img src=x onerror=alert(1)>"));
 
         String html = page("/admin/sources");
@@ -349,8 +377,7 @@ class ToolSourcesPageTest extends IntegrationTest {
     }
 
     @Test
-    void checkAccessAndSyncAndDisconnectWorkForTrello() throws Exception {
-        connectTrello();
+    void checkAccessAndSyncWorkForTrelloBorrowedFromZer0() throws Exception {
         trello.setBoards(tenant.id(), List.of(new TrelloBoard("b1", "Roadmap")));
         trelloApi.content.put("b1", FakeTrelloClient.board("b1", "Roadmap", T0,
                 List.of(FakeTrelloClient.card("c1", "Book venue", "l-todo", T0))));
@@ -363,12 +390,16 @@ class ToolSourcesPageTest extends IntegrationTest {
         String html = page("/admin/sources");
         assertThat(html).contains("<span>2</span> added").contains("Complete");
         assertThat(search.search(tenant.id(), Audience.sharedOnly(), "venue", 5).hits()).hasSize(1);
-
-        assertThat(page("/admin/sources?confirm=trello")).contains("id=\"trello-confirm-disconnect\"");
-        mvc.perform(form("/admin/sources/trello/disconnect")).andExpect(status().isFound());
         assertThat(credentialRows()).isZero();
-        assertThat(search.count(tenant.id())).isZero();
-        assertThat(trello.boards(tenant.id())).hasSize(1);
+    }
+
+    @Test
+    void aTrello401DuringCheckAccessSaysToReconnectInZer0() throws Exception {
+        trello.setBoards(tenant.id(), List.of(new TrelloBoard("b1", "Roadmap")));
+        trelloApi.acceptedKey = "rotated-in-zer0";
+
+        assertThat(follow(mvc.perform(form("/admin/sources/trello/check")).andReturn()))
+                .contains("Trello refused Zer0&#39;s connection. Ask a Zer0 admin to reconnect Trello in Zer0.");
     }
 
     // --- forms need the session's token ---------------------------------------------------------
@@ -378,8 +409,7 @@ class ToolSourcesPageTest extends IntegrationTest {
         String csrf = csrf();
         for (String path : List.of("/admin/sources/linear/connect", "/admin/sources/linear/teams",
                 "/admin/sources/linear/check", "/admin/sources/linear/sync", "/admin/sources/linear/disconnect",
-                "/admin/sources/trello/connect", "/admin/sources/trello/boards", "/admin/sources/trello/check",
-                "/admin/sources/trello/sync", "/admin/sources/trello/disconnect")) {
+                "/admin/sources/trello/boards", "/admin/sources/trello/check", "/admin/sources/trello/sync")) {
             mvc.perform(post(path).session(session).param("apiKey", FakeLinearClient.GOOD_KEY)
                             .param("token", FakeTrelloClient.GOOD_TOKEN))
                     .andExpect(status().isForbidden());
@@ -398,7 +428,6 @@ class ToolSourcesPageTest extends IntegrationTest {
     @Test
     void everyFormOnTheConnectedSectionsCarriesTheToken() throws Exception {
         connectLinear();
-        connectTrello();
         String html = page("/admin/sources?confirm=linear");
         String csrf = (String) session.getAttribute("tools0.csrf");
 
@@ -412,10 +441,6 @@ class ToolSourcesPageTest extends IntegrationTest {
 
     private void connectLinear() {
         linear.connect(tenant.id(), "Acme", FakeLinearClient.GOOD_KEY);
-    }
-
-    private void connectTrello() {
-        trello.connect(tenant.id(), "Asha Rao (@asharao)", FakeTrelloClient.GOOD_KEY, FakeTrelloClient.GOOD_TOKEN);
     }
 
     private String page(String url) throws Exception {

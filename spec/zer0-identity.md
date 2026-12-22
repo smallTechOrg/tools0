@@ -49,10 +49,12 @@ tenant) and adds `X-Zer0-Identity`. On every `tools/call`:
    - `viewer`+: `ask_docs`, `search_docs`, `read_document`, `record_feedback`, `submit_correction`,
      `linear_list_teams`, `trello_list_boards`. Feedback and corrections are code-only calls Zer0 makes for the same
      person, so they need no more than reading.
-   - `editor`+: `linear_create_issue`, `trello_create_card`, `drive_create_file`, `drive_copy_file`,
+   - `editor`+: `linear_create_issue`, `drive_create_file`, `drive_copy_file`,
      `drive_move_file`, `gmail_save_attachment_to_drive`, `comment_google_doc`, `linear_update_issue`,
-     `linear_comment`, `trello_update_card`, `trello_comment` (they create or change something outside tools0;
-     `McpIdentityGate.REQUIRED`). The read tools `open_google_file`, `drive_list_folder`, `linear_get_issue` and
+     `linear_comment` (they create or change something outside tools0; `McpIdentityGate.REQUIRED`).
+   - Trello (SMA-219): `trello_create_card`, `trello_update_card` and `trello_comment` need only `viewer`+ at tools0.
+     Trello is borrowed from Zer0 with scope `trello:write`, and Zer0 decides who may have it (its editor role and
+     the tools0 → trello agent link); its refusal is the tool error word for word. The read tools `open_google_file`, `drive_list_folder`, `linear_get_issue` and
      `trello_get_card` need `viewer`+. Any tool not
      listed as `editor`+ needs `viewer`+.
    The identity's verified `email` is also who the Drive write tools act as when the tenant has set up Workspace

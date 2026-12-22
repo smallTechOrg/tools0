@@ -7,8 +7,9 @@ import com.tools0.source.SourceAccessException;
 import com.tools0.source.linear.LinearClient;
 import com.tools0.source.linear.LinearConnection;
 import com.tools0.source.trello.HttpTrelloClient;
+import com.tools0.source.trello.TrelloAccess;
 import com.tools0.source.trello.TrelloClient;
-import com.tools0.source.trello.TrelloConnection;
+import com.tools0.source.trello.TrelloSession;
 import java.io.IOException;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -32,7 +33,8 @@ import org.springframework.stereotype.Component;
  * Existing Linear issues and Trello cards over MCP (SMA-191): read one ({@code linear_get_issue},
  * {@code trello_get_card}), change its state, list, assignee, members, priority, labels or due date
  * ({@code linear_update_issue}, {@code trello_update_card}) and comment on it ({@code linear_comment},
- * {@code trello_comment}). They use the tenant's connected Linear key and Trello token, like the create tools. An
+ * {@code trello_comment}). Linear uses the tenant's connected Linear key; Trello is borrowed from Zer0 with the
+ * caller's identity ({@code trello:read} for {@code trello_get_card}, {@code trello:write} for the others, SMA-219). An
  * update never changes a title or description, never removes a label or member and never deletes or archives.
  * Every name in an update is resolved before anything is written, so a bad name changes nothing.
  */
@@ -63,14 +65,11 @@ public class TrackerTools {
 
     private final LinearConnection linearConnection;
     private final LinearClient linear;
-    private final TrelloConnection trelloConnection;
-    private final TrelloClient trello;
+    private final TrelloAccess trello;
 
-    public TrackerTools(LinearConnection linearConnection, LinearClient linear, TrelloConnection trelloConnection,
-                        TrelloClient trello) {
+    public TrackerTools(LinearConnection linearConnection, LinearClient linear, TrelloAccess trello) {
         this.linearConnection = linearConnection;
         this.linear = linear;
-        this.trelloConnection = trelloConnection;
         this.trello = trello;
     }
 
@@ -150,9 +149,9 @@ public class TrackerTools {
                 case LINEAR_GET -> linearGet(tenantId, args);
                 case LINEAR_UPDATE -> linearUpdate(tenantId, args, who);
                 case LINEAR_COMMENT -> linearComment(tenantId, args);
-                case TRELLO_GET -> trelloGet(tenantId, args);
-                case TRELLO_UPDATE -> trelloUpdate(tenantId, args);
-                default -> trelloComment(tenantId, args);
+                case TRELLO_GET -> trelloGet(args, who);
+                case TRELLO_UPDATE -> trelloUpdate(tenantId, args, who);
+                default -> trelloComment(tenantId, args, who);
             };
         } catch (ToolActions.NotConnected | SourceAccessException e) {
             return DocsTools.Outcome.fail(e.getMessage());
@@ -289,17 +288,11 @@ public class TrackerTools {
 
     // ---- Trello ----
 
-    private TrelloConnection.Credentials trelloCredentials(long tenantId) throws IOException {
-        if (trelloConnection.credential(tenantId).isEmpty()) {
-            throw new ToolActions.NotConnected("Trello");
-        }
-        return trelloConnection.credentials(tenantId);
-    }
-
-    private DocsTools.Outcome trelloGet(long tenantId, JsonObject args) throws IOException {
+    private DocsTools.Outcome trelloGet(JsonObject args, com.tools0.zer0.Zer0Tokens.Identity who)
+            throws IOException {
         String ref = trelloCard(DocsTools.requiredText(args, "card", MAX_REF));
-        TrelloConnection.Credentials c = trelloCredentials(tenantId);
-        TrelloClient.CardInfo card = trello.card(c.key(), c.token(), ref);
+        TrelloSession t = trello.forPerson(who, false);
+        TrelloClient.CardInfo card = t.card(ref);
         List<String> emails = card.members().stream().map(TrelloClient.Member::email)
                 .filter(e -> e != null && !e.isBlank()).toList();
         List<String> names = card.members().stream()
@@ -310,7 +303,8 @@ public class TrackerTools {
                 "last_activity", card.lastActivity() == null ? null : card.lastActivity().toString()));
     }
 
-    private DocsTools.Outcome trelloUpdate(long tenantId, JsonObject args) throws IOException {
+    private DocsTools.Outcome trelloUpdate(long tenantId, JsonObject args, com.tools0.zer0.Zer0Tokens.Identity who)
+            throws IOException {
         String ref = trelloCard(DocsTools.requiredText(args, "card", MAX_REF));
         String listRef = optional(args, "list", 200);
         List<String> emails = names(args, "members_add");
@@ -324,13 +318,13 @@ public class TrackerTools {
                 throw new DocsTools.BadArgument("members_add must be email addresses; '" + email + "' is not one");
             }
         }
-        TrelloConnection.Credentials c = trelloCredentials(tenantId);
-        TrelloClient.CardInfo card = trello.card(c.key(), c.token(), ref);
+        TrelloSession t = trello.forPerson(who, true);
+        TrelloClient.CardInfo card = t.card(ref);
 
         // Resolve every name first: a name that matches nothing changes nothing.
         String listId = null;
         if (listRef != null) {
-            List<TrelloClient.BoardList> lists = trello.lists(c.key(), c.token(), card.boardId());
+            List<TrelloClient.BoardList> lists = t.lists(card.boardId());
             Optional<TrelloClient.BoardList> list = ToolActions.match(lists, listRef, TrelloClient.BoardList::id,
                     TrelloClient.BoardList::name);
             if (list.isEmpty()) {
@@ -341,9 +335,9 @@ public class TrackerTools {
         }
         Set<String> memberIds = new LinkedHashSet<>();
         if (!emails.isEmpty()) {
-            List<TrelloClient.Member> boardMembers = trello.boardMembers(c.key(), c.token(), card.boardId());
+            List<TrelloClient.Member> boardMembers = t.boardMembers(card.boardId());
             for (String email : emails) {
-                Optional<String> member = member(c, card.boardId(), boardMembers, email);
+                Optional<String> member = member(t, card.boardId(), boardMembers, email);
                 if (member.isEmpty()) {
                     return DocsTools.Outcome.fail("No member of the card's board has the email " + email
                             + " (or Trello does not show it to tools0).");
@@ -354,7 +348,7 @@ public class TrackerTools {
         }
         Set<String> labelIds = new LinkedHashSet<>();
         if (!labelNames.isEmpty()) {
-            List<TrelloClient.Label> labels = trello.boardLabels(c.key(), c.token(), card.boardId());
+            List<TrelloClient.Label> labels = t.boardLabels(card.boardId());
             for (String wanted : labelNames) {
                 Optional<TrelloClient.Label> label = ToolActions.match(labels, wanted, TrelloClient.Label::id,
                         TrelloClient.Label::name);
@@ -367,19 +361,19 @@ public class TrackerTools {
             }
             labelIds.removeAll(card.labelIds());
         }
-        trello.updateCard(c.key(), c.token(), card.id(), listId, due);
+        t.updateCard(card.id(), listId, due);
         for (String memberId : memberIds) {
-            trello.addMember(c.key(), c.token(), card.id(), memberId);
+            t.addMember(card.id(), memberId);
         }
         for (String labelId : labelIds) {
-            trello.addLabel(c.key(), c.token(), card.id(), labelId);
+            t.addLabel(card.id(), labelId);
         }
         log.info("Trello card {} updated for tenant {} over MCP", card.id(), tenantId);
         return DocsTools.Outcome.ok(DocsTools.obj("title", card.name(), "url", card.url()));
     }
 
     /** A board member with this email: by the email Trello shows, else Trello's member search on that board. */
-    private Optional<String> member(TrelloConnection.Credentials c, String boardId,
+    private Optional<String> member(TrelloSession t, String boardId,
                                     List<TrelloClient.Member> boardMembers, String email) throws IOException {
         for (TrelloClient.Member m : boardMembers) {
             if (m.email() != null && m.email().equalsIgnoreCase(email)) {
@@ -388,17 +382,18 @@ public class TrackerTools {
         }
         Set<String> onBoard = new LinkedHashSet<>();
         boardMembers.forEach(m -> onBoard.add(m.id()));
-        List<TrelloClient.Member> hits = trello.searchMembers(c.key(), c.token(), email, boardId).stream()
+        List<TrelloClient.Member> hits = t.searchMembers(email, boardId).stream()
                 .filter(m -> onBoard.contains(m.id())).toList();
         return hits.size() == 1 ? Optional.of(hits.get(0).id()) : Optional.empty();
     }
 
-    private DocsTools.Outcome trelloComment(long tenantId, JsonObject args) throws IOException {
+    private DocsTools.Outcome trelloComment(long tenantId, JsonObject args, com.tools0.zer0.Zer0Tokens.Identity who)
+            throws IOException {
         String ref = trelloCard(DocsTools.requiredText(args, "card", MAX_REF));
         String text = DocsTools.requiredText(args, "text", MAX_COMMENT);
-        TrelloConnection.Credentials c = trelloCredentials(tenantId);
-        TrelloClient.CardInfo card = trello.card(c.key(), c.token(), ref);
-        trello.comment(c.key(), c.token(), card.id(), text);
+        TrelloSession t = trello.forPerson(who, true);
+        TrelloClient.CardInfo card = t.card(ref);
+        t.comment(card.id(), text);
         log.info("Trello comment added to card {} for tenant {} over MCP", card.id(), tenantId);
         return DocsTools.Outcome.ok(DocsTools.obj("title", card.name(), "url", card.url()));
     }

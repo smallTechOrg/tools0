@@ -75,7 +75,7 @@ class SlackHttpHoldOpenAuditTest {
         ReactionHandler reactions = new ReactionHandler(new InteractionRepository(jdbc), new FeedbackRepository(jdbc),
                 slack);
         ActionHandler actions = new ActionHandler(tenants,
-                new ActionService(new PendingActionRepository(jdbc), null, null, null, null, Clock.systemUTC()), slack);
+                new ActionService(new PendingActionRepository(jdbc), null, null, Clock.systemUTC()), slack);
         SlackGateway gateway = new SlackGateway(props, workspaces, null, questions, reactions, actions);
         mvc = MockMvcBuilders.standaloneSetup(new SlackEventsController(props, new SlackHttpEvents(gateway, workspaces),
                 Clock.fixed(NOW, ZoneOffset.UTC))).build();

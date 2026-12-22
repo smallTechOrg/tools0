@@ -56,6 +56,24 @@ public record Zer0Properties(String issuer, String clientId, String clientSecret
         return tenantMapping().getOrDefault(key, key);
     }
 
+    /**
+     * The Zer0 tenant slug of a tools0 tenant: the reverse of {@link #tools0Slug}. The first TOOLS0_ZER0_TENANT_MAP
+     * entry that maps to this tools0 slug wins; otherwise the same slug (SMA-219: the background Trello borrow names
+     * the Zer0 tenant).
+     */
+    public String zer0Slug(String tools0Tenant) {
+        if (tools0Tenant == null) {
+            return null;
+        }
+        String wanted = tools0Tenant.strip().toLowerCase(Locale.ROOT);
+        for (Map.Entry<String, String> entry : tenantMapping().entrySet()) {
+            if (entry.getValue().equals(wanted)) {
+                return entry.getKey();
+            }
+        }
+        return wanted;
+    }
+
     /** TOOLS0_ZER0_TENANT_MAP parsed; malformed entries are ignored. */
     public Map<String, String> tenantMapping() {
         Map<String, String> out = new LinkedHashMap<>();

@@ -257,7 +257,7 @@ class TwoTenantSlackTest {
     // ---- draft buttons ---------------------------------------------------------------------------------
 
     private ActionHandler actionHandler() {
-        return new ActionHandler(tenants, new ActionService(pending, null, null, null, null, Clock.systemUTC()),
+        return new ActionHandler(tenants, new ActionService(pending, null, null, Clock.systemUTC()),
                 messengers);
     }
 

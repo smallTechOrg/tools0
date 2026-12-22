@@ -197,8 +197,12 @@ public final class AnswerRenderer {
             case CANCELLED -> ":no_entry_sign: Draft cancelled. Nothing was created in " + noun + ".";
             case EXPIRED -> ":hourglass: This draft expired, so nothing was created in " + noun
                     + ". Ask me again if you still want it.";
-            case FAILED -> "Sorry, I couldn't create that in " + noun + ". Nothing was created. "
-                    + "You can ask me to try again.";
+            case FAILED -> "Trello".equals(noun)
+                    // SMA-219: a Slack click carries no Zer0 identity, so tools0 cannot write to Trello.
+                    ? "Sorry, I couldn't create that in Trello. Nothing was created. Trello cards are now created "
+                            + "through Zer0: ask Zer0 to add the card."
+                    : "Sorry, I couldn't create that in " + noun + ". Nothing was created. "
+                            + "You can ask me to try again.";
             default -> "This draft has already been dealt with.";
         };
         return new Rendered(text, List.of(mrkdwnSection(text)));

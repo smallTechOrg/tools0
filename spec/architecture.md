@@ -36,14 +36,16 @@ src/main/java/com/tools0/
   knowledge/                    Document model, DocumentRepository (upsert, search, read)
   source/                       SourceConnector SPI, SyncService, SyncRun log
   source/drive/                 DriveClient, DriveConnector, text extraction
-  source/linear/, source/trello/  LinearClient/TrelloClient (network edge), connection, connector, rendering
+  source/linear/, source/trello/  LinearClient/TrelloClient (network edge), connection, connector, rendering;
+                                TrelloAccess/TrelloSession: Trello's key and token borrowed from Zer0 per call
+                                (SMA-219), cached in memory only, dropped on a Trello 401
   source/slack/                 Slack history connector (channel selection, rendering, sync)
   source/gmail/                 GmailClient (network edge), service-account token source, connection, connector,
                                 WorkspaceAccess (delegation check, SMA-185)
   source/figma/                 FigmaClient (network edge, REST with X-Figma-Token), connection (token, teams,
                                 projects), connector, rendering
   action/                       PendingAction, drafts repository, ActionService (the Slack bot's writes: confirmed
-                                Linear issues and Trello cards)
+                                Linear issues; Trello cards now go through Zer0, SMA-219)
   mcp/                          MCP tools (McpTokens, DocsTools; the endpoint is web/mcp/McpController). The other places that write outside
                                 tools0: ToolActions (Linear issues, Trello cards) and DriveActions (Drive create, copy,
                                 move; SMA-180). Nothing else writes to a tool.
@@ -108,8 +110,10 @@ src/test/java/com/tools0/        mirrors main
   column: title weighted A, body weighted B. GIN index on `search`.
 - `source_credential(id, tenant_id, source_id UNIQUE, account_email, encrypted_refresh_token,
   encrypted_secret, created_at)` — the stored secret of a source. Google keeps its refresh token
-  in `encrypted_refresh_token`; Linear and Trello keep encrypted JSON in `encrypted_secret`
-  (Phase 3); at least one is set. `account_email` is the display name of the account. Everything
+  in `encrypted_refresh_token`; Linear keeps encrypted JSON in `encrypted_secret`
+  (Phase 3); at least one is set. Trello no longer has a row: it is borrowed from Zer0 (SMA-219); a row stored by an
+  earlier tools0 is deleted by migration V13 (`V13__delete_trello_credential.sql`, only rows whose source is
+  `TRELLO`; the source row and its board selection stay). `account_email` is the display name of the account. Everything
   is AES-256-GCM encrypted with `TOOLS0_ENCRYPTION_KEY`; it is never logged or shown.
 - `sync_run(id, tenant_id, source_id, started_at, finished_at, status, added, updated,
   removed, skipped, failed, error)`
@@ -135,7 +139,7 @@ Phase 2 adds:
 Phase 3 adds:
 
 - `source.kind` values `LINEAR` (config `{"teams":[{id,key,name}]}`) and `TRELLO` (config
-  `{"boards":[{id,name}]}`), both `SHARED`.
+  `{"boards":[{id,name}]}`), both `SHARED`. A `TRELLO` source exists without any `source_credential` (SMA-219).
 - `pending_action(id, tenant_id, conversation_id, interaction_id nullable, requested_by_slack_id,
   kind LINEAR_ISSUE|TRELLO_CARD, params jsonb, status PENDING|DONE|CANCELLED|EXPIRED|FAILED,
   result_url, error, created_at, resolved_at)` — an issue or card drafted for the asker to

@@ -16,10 +16,12 @@ import com.tools0.source.linear.LinearConnection;
 import com.tools0.source.linear.LinearConnector;
 import com.tools0.source.linear.LinearTeam;
 import com.tools0.source.trello.HttpTrelloClient;
+import com.tools0.source.trello.TrelloAccess;
 import com.tools0.source.trello.TrelloBoard;
 import com.tools0.source.trello.TrelloClient;
 import com.tools0.source.trello.TrelloConnection;
 import com.tools0.source.trello.TrelloConnector;
+import com.tools0.zer0.Zer0Issuer;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -86,10 +88,23 @@ class LiveLinearTrelloCheck extends IntegrationTest {
         System.out.println("TRELLO account=" + account.username() + " boards=" + boards.size());
         assertThat(boards).isNotEmpty();
 
-        TrelloConnection connection = new TrelloConnection(cipher, sources, credentials, store);
-        connection.connect(tenant.id(), account.fullName(), key, token);
+        TrelloConnection connection = new TrelloConnection(sources);
         connection.setBoards(tenant.id(), List.of(boards.get(0)));
-        TrelloConnector connector = new TrelloConnector(client, connection, store, runs);
+        // Stands in for Zer0 lending this key and token (SMA-219); the real loan is covered by Zer0's own checks.
+        TrelloAccess.Lender lender = new TrelloAccess.Lender() {
+            @Override
+            public Zer0Issuer.TrelloCredential person(String identityJwt, String scope) {
+                return tenant(null);
+            }
+
+            @Override
+            public Zer0Issuer.TrelloCredential tenant(String zer0TenantSlug) {
+                return new Zer0Issuer.TrelloCredential(key, token, account.username(),
+                        java.time.Instant.now().plusSeconds(300));
+            }
+        };
+        TrelloConnector connector = new TrelloConnector(new TrelloAccess(lender, id -> "live", client,
+                java.time.Clock.systemUTC()), connection, store, runs);
 
         SyncCounts counts = connector.sync(tenant.id(), connection.source(tenant.id()).orElseThrow().id());
         System.out.println("TRELLO first board sync: " + counts + " documents="

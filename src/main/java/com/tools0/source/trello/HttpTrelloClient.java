@@ -1,6 +1,5 @@
 package com.tools0.source.trello;
 
-import com.tools0.source.SourceAccessException;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -41,7 +40,8 @@ import org.springframework.stereotype.Component;
 public class HttpTrelloClient implements TrelloClient {
 
     public static final String BASE = "https://api.trello.com/1";
-    public static final String REJECTED = "Trello rejected the key or token. Reconnect Trello on the Sources page.";
+    /** A 401: the key and token Zer0 lent are no longer accepted (SMA-219). */
+    public static final String REJECTED = TrelloClient.Rejected.MESSAGE;
     public static final String NOT_FOUND = "Trello could not find that board or card (HTTP 404)";
 
     static final int PAGE = 1000;
@@ -442,7 +442,7 @@ public class HttpTrelloClient implements TrelloClient {
             int status = response.statusCode();
             log.debug("Trello {} {} -> {}", method, redact(uri.toString()), status);
             if (status == 401) {
-                throw new SourceAccessException(REJECTED);
+                throw new TrelloClient.Rejected();
             }
             if (status == 429) {
                 if (attempt >= MAX_RETRIES) {

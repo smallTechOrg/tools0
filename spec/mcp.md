@@ -91,10 +91,25 @@ Annotations: the read tools (`ask_docs`, `search_docs`, `read_document`, `linear
 - Corrections go to the review queue on the Corrections page; only approved ones change future answers
   (unchanged rule).
 - Tool errors (bad arguments, unknown document) are `isError: true` results, not JSON-RPC errors.
-- The Linear, Trello and Drive tools act with the tenant's connected credentials. A tool whose source is not
+- The Linear and Drive tools act with the tenant's connected credentials. A tool whose source is not
   connected answers `isError: true` with "<Tool> is not connected in tools0. An admin can connect it on tools0's
   Sources page." The create, copy and move tools run as soon as they are called: Zer0 asks the person to confirm
   first.
+- **Trello is borrowed from Zer0** (SMA-219), like GitHub. tools0 stores no Trello key or token. Each Trello tool
+  trades the caller's `X-Zer0-Identity` at Zer0's token endpoint (RFC 8693, `subject_token_type`
+  `urn:ietf:params:oauth:token-type:jwt`, `requested_token_type` `urn:ietf:params:oauth:token-type:access_token`,
+  `audience=trello`) for Trello's API key (`trello_key`) and a token (`access_token`, `trello_account`,
+  `expires_in`): scope `trello:read` for `trello_list_boards` and `trello_get_card`, `trello:write` for
+  `trello_create_card`, `trello_update_card` and `trello_comment`. Zer0's refusal (`error_description`) is the tool
+  error word for word. A loan is kept in memory per person and scope until 30 seconds before it expires, never in
+  the database or a log. Trello answering 401 drops the loan and the tool error is "Trello refused Zer0's
+  connection. Ask a Zer0 admin to reconnect Trello in Zer0." The background sync and the Sources page borrow with
+  `subject_token_type` `urn:zer0:params:oauth:token-type:tenant` and the Zer0 tenant slug as `subject_token`
+  (`trello:read` only); the Zer0 slug is the tools0 slug, or the `TOOLS0_ZER0_TENANT_MAP` entry that maps to it.
+  In Zer0: connect Trello at `/admin/t/<tenant>/connections` and enable the agent link tools0 → trello with
+  `trello:read` and `trello:write`. tools0 has no Trello role rule of its own: Zer0 decides who may borrow
+  `trello:write` (its editor role), so the Trello write tools need only `viewer` at tools0. The key and token an
+  earlier tools0 stored are deleted by migration V13.
 - **Drive writes** (C13). Ids, not names: `file_id` and `folder_id` are Drive ids (letters, digits, `-`, `_`;
   at most 200 characters; `folder_id` may be `root`, the top of My Drive). Limits: `name` 250 characters, `text`
   200,000 characters. `kind` and `text_format` are trimmed and case-insensitive.
@@ -127,8 +142,9 @@ Annotations: the read tools (`ask_docs`, `search_docs`, `read_document`, `linear
   `drive_list_folder` lists only direct children; `total` counts every match up to 10,000. The comment link is the
   file's link with `disco=<comment_id>`. A comment with `quote` shows the quoted text; Drive does not anchor
   API comments to a place in a Google Doc.
-- **Existing Linear issues and Trello cards** (SMA-191). The get tools are read-only; the update and comment tools
-  need editor. They use the tenant's connected Linear key and Trello token, so changes show as made by that account.
+- **Existing Linear issues and Trello cards** (SMA-191). The get tools are read-only; the Linear update and comment tools
+  need editor, and Zer0 decides the Trello ones when it lends `trello:write`. They use the tenant's connected Linear key and the Trello key and token Zer0 lends (see above), so
+  changes show as made by that account.
   An update resolves every name (state, assignee, label, list, member) before writing anything: a name that matches
   nothing changes nothing and the error lists what exists. Updates only add labels and members (never remove) and
   never change a title or description. A missing issue or card is `isError` with `structuredContent.error`
@@ -144,8 +160,10 @@ Annotations: the read tools (`ask_docs`, `search_docs`, `read_document`, `linear
   Otherwise only new Google Docs, Sheets, Slides and folders, and copies.
 - Streaming progress (Zer0 shows its own status).
 
-tools0's own Slack bot keeps its confirm-gated Linear and Trello drafts (C7) and has no Drive write tools
-(spec/agent.md).
+tools0's own Slack bot keeps its confirm-gated Linear drafts (C7) and has no Drive write tools
+(spec/agent.md). It no longer drafts Trello cards (SMA-219): a Trello write needs the person's Zer0 identity, which a
+Slack click does not carry, so it tells the person to ask Zer0, and a Trello draft left from before fails with "Trello
+cards are now created through Zer0, which knows who is asking. Ask Zer0 to add the card."
 
 ## SMA-234: "me", Linear projects, reading GitHub
 

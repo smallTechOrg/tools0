@@ -451,7 +451,7 @@ class SourcesPageTest extends IntegrationTest {
 
         int forms = html.split("<form ", -1).length - 1;
         int tokens = html.split("name=\"_csrf\" value=\"" + csrf + "\"", -1).length - 1;
-        assertThat(forms).isEqualTo(10); // sign out, disconnect, remove, sync, add, and the Linear, Trello, Grain, Gmail and Figma connect forms
+        assertThat(forms).isEqualTo(11); // sign out, disconnect, remove, sync, add, the Linear, Grain, Gmail and Figma connect forms, and Trello (from Zer0) check and sync
         assertThat(tokens).isEqualTo(forms);
         assertThat(html).doesNotContain("method=\"get\"");
     }

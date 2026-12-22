@@ -31,8 +31,9 @@ class ToolSourcesSetupPageTest extends IntegrationTest {
         String html = mvc.perform(get("/admin/sources").session(session)).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
 
-        assertThat(html).contains("id=\"linear-setup\"", "id=\"trello-setup\"", "TOOLS0_ENCRYPTION_KEY")
-                .doesNotContain("name=\"apiKey\"");
+        // Trello needs no key here: it comes from Zer0 (SMA-219).
+        assertThat(html).contains("id=\"linear-setup\"", "id=\"trello-zer0\"", "TOOLS0_ENCRYPTION_KEY")
+                .doesNotContain("id=\"trello-setup\"").doesNotContain("name=\"apiKey\"");
 
         mvc.perform(post("/admin/sources/linear/connect").session(session)
                         .param("_csrf", (String) session.getAttribute("tools0.csrf"))

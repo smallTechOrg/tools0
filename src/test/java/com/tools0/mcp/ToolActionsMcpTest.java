@@ -9,7 +9,7 @@ import com.tools0.IntegrationTest;
 import com.tools0.source.linear.FakeLinearClient;
 import com.tools0.source.linear.LinearConnection;
 import com.tools0.source.trello.FakeTrelloClient;
-import com.tools0.source.trello.TrelloConnection;
+import com.tools0.source.trello.TrelloAccess;
 import com.tools0.web.admin.FakeToolClientsConfig;
 import java.time.Instant;
 import java.util.List;
@@ -34,6 +34,8 @@ class ToolActionsMcpTest extends IntegrationTest {
     @org.springframework.test.context.DynamicPropertySource
     static void zer0(org.springframework.test.context.DynamicPropertyRegistry registry) {
         registry.add("tools0.zer0.issuer", () -> ZER0.issuer);
+        registry.add("tools0.zer0.client-id", () -> com.tools0.zer0.FakeZer0.CLIENT_ID);
+        registry.add("tools0.zer0.client-secret", () -> com.tools0.zer0.FakeZer0.CLIENT_SECRET);
     }
 
     static String identity() {
@@ -56,7 +58,7 @@ class ToolActionsMcpTest extends IntegrationTest {
     LinearConnection linearConnection;
 
     @Autowired
-    TrelloConnection trelloConnection;
+    TrelloAccess trelloAccess;
 
     String token;
 
@@ -65,6 +67,10 @@ class ToolActionsMcpTest extends IntegrationTest {
         jdbc.sql("DELETE FROM mcp_token").update();
         linear.reset();
         trello.reset();
+        ZER0.reset();
+        trelloAccess.forgetAll();
+        trello.acceptedKey = com.tools0.zer0.FakeZer0.TRELLO_KEY;
+        trello.acceptedToken = com.tools0.zer0.FakeZer0.TRELLO_TOKEN;
         trello.content.put("b1", FakeTrelloClient.board("b1", "Roadmap", Instant.now(), List.of()));
         token = tokens.create(tenant.id(), "Zer0", "test").secret();
     }
@@ -185,9 +191,7 @@ class ToolActionsMcpTest extends IntegrationTest {
     }
 
     @Test
-    void createsATrelloCardOnTheNamedBoardAndList() throws Exception {
-        trelloConnection.connect(tenant.id(), "Asha", FakeTrelloClient.GOOD_KEY, FakeTrelloClient.GOOD_TOKEN);
-
+    void createsATrelloCardOnTheNamedBoardAndListWithTrelloBorrowedFromZer0() throws Exception {
         assertThat(call("trello_list_boards", "{}").toString()).contains("Roadmap").contains("To do");
         JsonObject made = call("trello_create_card", "{\"board\":\"roadmap\",\"list\":\"Doing\",\"title\":\"Launch\"}")
                 .getAsJsonObject("structuredContent");
@@ -195,7 +199,23 @@ class ToolActionsMcpTest extends IntegrationTest {
         assertThat(made.get("url").getAsString()).isEqualTo("https://trello.com/c/NewCard");
         assertThat(trello.creates.get(0).listId()).isEqualTo("l-doing");
 
+        assertThat(trello.creates.get(0).key()).isEqualTo(com.tools0.zer0.FakeZer0.TRELLO_KEY);
+        // Listing reads; creating writes.
+        assertThat(ZER0.trelloForms).extracting(f -> f.get("scope")).containsExactly("trello:read", "trello:write");
+
         JsonObject badList = call("trello_create_card", "{\"board\":\"Roadmap\",\"list\":\"Done\",\"title\":\"x\"}");
         assertThat(badList.get("isError").getAsBoolean()).isTrue();
+    }
+
+    @Test
+    void zer0RefusingTrelloIsTheToolErrorAndNoCardIsMade() throws Exception {
+        ZER0.trelloRefusal = "tools0 may not write to Trello: enable trello:write on the tools0 → trello link.";
+
+        JsonObject refused = call("trello_create_card", "{\"board\":\"Roadmap\",\"list\":\"Doing\",\"title\":\"x\"}");
+
+        assertThat(refused.get("isError").getAsBoolean()).isTrue();
+        assertThat(refused.getAsJsonArray("content").get(0).getAsJsonObject().get("text").getAsString())
+                .isEqualTo(ZER0.trelloRefusal);
+        assertThat(trello.creates).isEmpty();
     }
 }

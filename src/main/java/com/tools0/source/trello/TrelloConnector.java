@@ -5,7 +5,6 @@ import com.tools0.knowledge.DocumentStore.DocumentWrite;
 import com.tools0.source.Source;
 import com.tools0.source.SourceAccessException;
 import com.tools0.source.SourceConnector;
-import com.tools0.source.SourceCredential;
 import com.tools0.source.StatusText;
 import com.tools0.source.SyncCounts;
 import com.tools0.source.SyncRun;
@@ -30,7 +29,11 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
-/** Keeps the tenant's Trello cards and boards in step with the boards the admin chose. */
+/**
+ * Keeps the tenant's Trello cards and boards in step with the boards the admin chose. Trello is borrowed from Zer0
+ * with the tenant as the subject ({@code trello:read}, SMA-219); when Zer0 refuses or Trello answers 401 the run
+ * fails with that one sentence and the stored documents stay as they were.
+ */
 @Component
 public class TrelloConnector implements SourceConnector, StatusContributor {
 
@@ -39,14 +42,14 @@ public class TrelloConnector implements SourceConnector, StatusContributor {
 
     private static final Logger log = LoggerFactory.getLogger(TrelloConnector.class);
 
-    private final TrelloClient client;
+    private final TrelloAccess access;
     private final TrelloConnection connection;
     private final DocumentStore documents;
     private final SyncRunRepository runs;
 
-    public TrelloConnector(TrelloClient client, TrelloConnection connection, DocumentStore documents,
+    public TrelloConnector(TrelloAccess access, TrelloConnection connection, DocumentStore documents,
                            SyncRunRepository runs) {
-        this.client = client;
+        this.access = access;
         this.connection = connection;
         this.documents = documents;
         this.runs = runs;
@@ -67,11 +70,11 @@ public class TrelloConnector implements SourceConnector, StatusContributor {
         return TrelloConnection.VISIBILITY;
     }
 
-    /** True when Trello is connected and either boards are chosen or documents remain from an earlier choice. */
+    /** True when boards are chosen or documents remain from an earlier choice. Trello itself comes from Zer0. */
     @Override
     public boolean configured(long tenantId) {
         Optional<Source> source = connection.source(tenantId);
-        if (source.isEmpty() || connection.credential(tenantId).isEmpty()) {
+        if (source.isEmpty()) {
             return false;
         }
         return !connection.boards(tenantId).isEmpty() || documents.count(tenantId, source.get().id()) > 0;
@@ -87,11 +90,11 @@ public class TrelloConnector implements SourceConnector, StatusContributor {
         if (!boards.isEmpty()) {
             // Every board is read before anything is written or deleted: a rejected token or a
             // board that cannot be read leaves the stored documents as they were.
-            TrelloConnection.Credentials credentials = connection.credentials(tenantId);
+            TrelloSession trello = access.forTenant(tenantId);
             for (TrelloBoard chosen : boards) {
                 BoardContent board;
                 try {
-                    board = client.board(credentials.key(), credentials.token(), chosen.id());
+                    board = trello.board(chosen.id());
                 } catch (SourceAccessException e) {
                     throw e;
                 } catch (IOException e) {
@@ -154,18 +157,14 @@ public class TrelloConnector implements SourceConnector, StatusContributor {
     /** Reads only the database; never calls Trello. */
     @Override
     public ComponentStatus status(long tenantId) {
-        Optional<SourceCredential> credential = connection.credential(tenantId);
-        if (credential.isEmpty()) {
-            return ComponentStatus.off(NAME, "not connected — connect it on the Sources page");
+        Optional<Source> source = connection.source(tenantId);
+        if (source.isEmpty() || connection.boards(tenantId).isEmpty()) {
+            return ComponentStatus.off(NAME, "from Zer0, no boards chosen yet — choose them on the Sources page");
         }
-        if (connection.boards(tenantId).isEmpty()) {
-            return ComponentStatus.off(NAME, "connected, nothing chosen yet");
-        }
-        long sourceId = credential.get().sourceId();
+        long sourceId = source.get().id();
         Optional<SyncRun> last = runs.latest(tenantId, sourceId);
         if (last.isEmpty()) {
-            return ComponentStatus.up(NAME, "connected as " + credential.get().accountName()
-                    + ", waiting for first sync");
+            return ComponentStatus.up(NAME, "from Zer0, waiting for first sync");
         }
         SyncRun run = last.get();
         if (SyncRun.FAILED.equals(run.status())) {

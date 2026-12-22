@@ -205,19 +205,103 @@ public class Zer0Issuer {
      * the scopes and the person's role on every call.
      */
     public GitHubToken borrowGitHub(String identityJwt, String scope) throws IOException {
-        String tokenEndpoint = discovery().tokenEndpoint();
-        if (tokenEndpoint == null) {
-            throw new IOException("Zer0 discovery has no token_endpoint");
+        JsonObject body = exchange(personForm(identityJwt, "github", scope), false);
+        String token = text(body, "access_token");
+        if (token == null) {
+            throw new IOException("Zer0 lent no GitHub token");
         }
+        return new GitHubToken(token, clock.instant().plusSeconds(expiresIn(body)), text(body, "github_account"));
+    }
+
+    /** Subject token type of a background borrow: the subject is a Zer0 tenant slug, not a person (SMA-219). */
+    public static final String TENANT_SUBJECT = "urn:zer0:params:oauth:token-type:tenant";
+
+    /**
+     * Trello's API key and a token borrowed from Zer0 (SMA-219). {@code account} is the Trello username Zer0 is
+     * connected as. Never printed: {@link #toString} hides the key and token.
+     */
+    public record TrelloCredential(String key, String token, String account, Instant expiresAt) {
+
+        @Override
+        public String toString() {
+            return "TrelloCredential[account=" + account + ", expiresAt=" + expiresAt + "]";
+        }
+    }
+
+    /**
+     * Trades the person's X-Zer0-Identity at Zer0's token endpoint (RFC 8693, audience trello) for Trello's key and
+     * token with this scope ({@code trello:read} or {@code trello:write}). Zer0 checks the tools0 → trello agent link,
+     * the scope and the person's role on every call.
+     */
+    public TrelloCredential borrowTrello(String identityJwt, String scope) throws IOException {
+        requireZer0();
+        return trello(exchange(personForm(identityJwt, "trello", scope), true));
+    }
+
+    /**
+     * The background borrow for the sync job and the Sources page: the subject is the Zer0 tenant itself, and Zer0
+     * lends only {@code trello:read} this way.
+     */
+    public TrelloCredential borrowTrelloForTenant(String zer0TenantSlug) throws IOException {
+        requireZer0();
+        Map<String, String> form = new LinkedHashMap<>();
+        form.put("grant_type", "urn:ietf:params:oauth:grant-type:token-exchange");
+        form.put("subject_token", zer0TenantSlug);
+        form.put("subject_token_type", TENANT_SUBJECT);
+        form.put("requested_token_type", "urn:ietf:params:oauth:token-type:access_token");
+        form.put("audience", "trello");
+        form.put("scope", "trello:read");
+        return trello(exchange(form, true));
+    }
+
+    private void requireZer0() throws Refused {
+        if (!props.enabled()) {
+            throw new Refused("Trello comes from Zer0, and Zer0 is not configured here (TOOLS0_ZER0_ISSUER is not "
+                    + "set).");
+        }
+    }
+
+    private TrelloCredential trello(JsonObject body) throws IOException {
+        String token = text(body, "access_token");
+        String key = text(body, "trello_key");
+        if (token == null || token.isBlank() || key == null || key.isBlank()) {
+            throw new IOException("Zer0 lent no Trello key and token");
+        }
+        return new TrelloCredential(key, token, text(body, "trello_account"),
+                clock.instant().plusSeconds(expiresIn(body)));
+    }
+
+    private static Map<String, String> personForm(String identityJwt, String audience, String scope) {
         Map<String, String> form = new LinkedHashMap<>();
         form.put("grant_type", "urn:ietf:params:oauth:grant-type:token-exchange");
         form.put("subject_token", identityJwt);
         form.put("subject_token_type", "urn:ietf:params:oauth:token-type:jwt");
         form.put("requested_token_type", "urn:ietf:params:oauth:token-type:access_token");
-        form.put("audience", "github");
+        form.put("audience", audience);
         form.put("scope", scope);
-        String basic = Base64.getEncoder().encodeToString((formEncode(props.clientId().strip()) + ":"
-                + formEncode(props.clientSecret().strip())).getBytes(StandardCharsets.UTF_8));
+        return form;
+    }
+
+    private static long expiresIn(JsonObject body) {
+        try {
+            return body.has("expires_in") ? body.get("expires_in").getAsLong() : 300;
+        } catch (RuntimeException e) {
+            return 300;
+        }
+    }
+
+    /**
+     * One token exchange at Zer0 (client_secret_basic). A 400 with an {@code error_description} is Zer0's refusal
+     * and becomes {@link Refused} with that sentence; with {@code anyStatusRefuses} (Trello) any error status that
+     * carries a description does, and {@code temporarily_unavailable} without one gets a plain sentence too.
+     */
+    private JsonObject exchange(Map<String, String> form, boolean anyStatusRefuses) throws IOException {
+        String tokenEndpoint = discovery().tokenEndpoint();
+        if (tokenEndpoint == null) {
+            throw new IOException("Zer0 discovery has no token_endpoint");
+        }
+        String basic = Base64.getEncoder().encodeToString((formEncode(strip(props.clientId())) + ":"
+                + formEncode(strip(props.clientSecret()))).getBytes(StandardCharsets.UTF_8));
         HttpRequest request = HttpRequest.newBuilder(URI.create(tokenEndpoint)).timeout(TIMEOUT)
                 .header("Authorization", "Basic " + basic)
                 .header("Content-Type", "application/x-www-form-urlencoded")
@@ -227,17 +311,23 @@ public class Zer0Issuer {
         JsonObject body = parse(response.body());
         if (response.statusCode() != 200) {
             String description = body == null ? null : text(body, "error_description");
-            if (response.statusCode() == 400 && description != null) {
+            if (description != null && !description.isBlank()
+                    && (response.statusCode() == 400 || anyStatusRefuses)) {
                 throw new Refused(description);
+            }
+            if (anyStatusRefuses && body != null && "temporarily_unavailable".equals(text(body, "error"))) {
+                throw new Refused("Zer0 cannot lend Trello right now. Try again in a moment.");
             }
             throw new IOException("Zer0 token endpoint answered " + response.statusCode());
         }
-        String token = body == null ? null : text(body, "access_token");
-        if (token == null) {
-            throw new IOException("Zer0 lent no GitHub token");
+        if (body == null) {
+            throw new IOException("Zer0 answered with something other than a JSON object");
         }
-        long expiresIn = body.has("expires_in") ? body.get("expires_in").getAsLong() : 300;
-        return new GitHubToken(token, clock.instant().plusSeconds(expiresIn), text(body, "github_account"));
+        return body;
+    }
+
+    private static String strip(String value) {
+        return value == null ? "" : value.strip();
     }
 
     private JsonObject getJson(String url) throws IOException {
