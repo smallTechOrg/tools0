@@ -185,13 +185,28 @@ class TrelloSyncTest extends IntegrationTest {
         cards(FakeTrelloClient.card("c1", "First", "l-todo", T0));
         trello.content.put("b2", FakeTrelloClient.board("b2", "Hiring", T0, List.of()));
         sync();
-        trello.brokenBoards.add("b2");
+        trello.failingBoards.add("b2");
 
         SyncRun run = syncService.run(tenant.id(), connector).orElseThrow();
 
         assertThat(run.status()).isEqualTo(SyncRun.FAILED);
         assertThat(run.error()).contains("\"Hiring\"", "untick it on the Sources page");
         assertThat(store.modifiedTimes(tenant.id(), sourceId())).containsKeys("card:c1", "board:b1", "board:b2");
+    }
+
+    @Test
+    void aBoardTrelloCannotFindIsSkippedAndTheOtherBoardsStillSync() throws Exception {
+        TrelloBoard gone = new TrelloBoard("b2", "Zer0 - Daily");
+        connection.setBoards(tenant.id(), List.of(gone, ROADMAP));
+        cards(FakeTrelloClient.card("c1", "First", "l-todo", T0));
+        trello.content.put("b2", FakeTrelloClient.board("b2", "Zer0 - Daily", T0, List.of()));
+        sync();
+        trello.brokenBoards.add("b2");
+
+        SyncRun run = syncService.run(tenant.id(), connector).orElseThrow();
+
+        assertThat(run.status()).isNotEqualTo(SyncRun.FAILED);
+        assertThat(store.modifiedTimes(tenant.id(), sourceId())).containsOnlyKeys("board:b1", "card:c1");
     }
 
     @Test

@@ -89,7 +89,8 @@ public class TrelloConnector implements SourceConnector, StatusContributor {
 
         if (!boards.isEmpty()) {
             // Every board is read before anything is written or deleted: a rejected token or a
-            // board that cannot be read leaves the stored documents as they were.
+            // board that cannot be read leaves the stored documents as they were. A board Trello
+            // cannot find (deleted, or not visible to the connected account) is skipped and counted.
             TrelloSession trello = access.forTenant(tenantId);
             for (TrelloBoard chosen : boards) {
                 BoardContent board;
@@ -98,6 +99,14 @@ public class TrelloConnector implements SourceConnector, StatusContributor {
                 } catch (SourceAccessException e) {
                     throw e;
                 } catch (IOException e) {
+                    if (HttpTrelloClient.NOT_FOUND.equals(e.getMessage())) {
+                        // Deleted, or the connected Trello account cannot see it: skip it so the other boards
+                        // still sync. Its items leave the index, as the account cannot see them any more.
+                        log.warn("Trello board \"{}\" ({}) was not found for the connected account; skipped. "
+                                + "Untick it on the Sources page if it was deleted.", chosen.name(), chosen.id());
+                        failed++;
+                        continue;
+                    }
                     throw new IOException("Could not read the Trello board \"" + chosen.name() + "\" ("
                             + e.getMessage() + "). If the board was deleted, untick it on the Sources page.");
                 }

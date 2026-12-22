@@ -28,6 +28,8 @@ public class FakeTrelloClient implements TrelloClient {
     public volatile CreatedCard createResult = new CreatedCard("c-new", "https://trello.com/c/NewCard");
     /** Boards whose content cannot be read. */
     public final List<String> brokenBoards = new CopyOnWriteArrayList<>();
+    /** Boards whose read fails with a non-404 error (Trello trouble), not "not found". */
+    public final List<String> failingBoards = new CopyOnWriteArrayList<>();
     /** When not null, any other key and token is rejected. */
     public volatile String acceptedKey;
     public volatile String acceptedToken;
@@ -44,6 +46,7 @@ public class FakeTrelloClient implements TrelloClient {
         createFailure = null;
         createResult = new CreatedCard("c-new", "https://trello.com/c/NewCard");
         brokenBoards.clear();
+        failingBoards.clear();
         acceptedKey = null;
         acceptedToken = null;
         cardInfos.clear();
@@ -78,6 +81,9 @@ public class FakeTrelloClient implements TrelloClient {
     public BoardContent board(String key, String token, String boardId) throws IOException {
         check(key, token);
         boardsRead.add(boardId);
+        if (failingBoards.contains(boardId)) {
+            throw new IOException("Trello answered HTTP 500");
+        }
         if (brokenBoards.contains(boardId)) {
             throw new IOException("Trello could not find that board or card (HTTP 404)");
         }
